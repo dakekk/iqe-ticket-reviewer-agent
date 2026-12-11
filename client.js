@@ -44,6 +44,7 @@ window.__ModuleLoader__.load({
 			assignee_missing: '责任人缺失',
 			contradicted: '与证据/现象矛盾',
 			verdict_inconsistent: '模型放宽被拦截',
+			llm_unavailable: '评审服务不可用',
 			parse_error: '模型输出解析失败',
 			contract_error: '合同校验失败',
 			human_required: '需人工介入',
@@ -179,7 +180,7 @@ window.__ModuleLoader__.load({
 		}
 
 		/** 三维度 × 双平台 的展开详情块。 */
-		function reviewDetail(key, review) {
+		function reviewDetail(key, review, meta) {
 			if (!review) return null;
 			const blocks = [];
 
@@ -230,6 +231,16 @@ window.__ModuleLoader__.load({
 							)
 						: null,
 					h('span', { key: 'rc', className: 'tr-mono' }, ` reason_code: ${review.reason_code || '-'}`),
+					meta
+						? h(
+								'span',
+								{ key: 'meta', className: 'tr-mono' },
+								` review_meta: agent_used=${meta.agent_used ? 'yes' : 'no'} · degraded=${meta.degraded ? 'yes' : 'no'}`
+									+ (meta.error_class ? ` · error=${meta.error_class}` : '')
+									+ (meta.model ? ` · model=${meta.model}` : '')
+									+ (meta.latency_ms != null ? ` · ${meta.latency_ms}ms` : ''),
+							)
+						: null,
 					review.requested_evidence && review.requested_evidence.length > 0
 						? h('span', { key: 'ev', className: 'tr-mono' }, ` requested_evidence ×${review.requested_evidence.length}`)
 						: null,
@@ -392,6 +403,10 @@ window.__ModuleLoader__.load({
 						card('不支持 reject', counters.rejected),
 						card('需人工介入', counters.human_required),
 						card('异常', counters.errors),
+						card('LLM 成功', counters.llm_ok),
+						card('LLM 失败', counters.llm_error),
+						card('LLM 超时', counters.llm_timeout),
+						card('降级结果', counters.degraded),
 						card('最大并发', data ? data.max_concurrency : '-'),
 					]),
 					h('section', { className: 'tr-panel', key: 'cfg' }, [
@@ -447,7 +462,7 @@ window.__ModuleLoader__.load({
 										];
 										if (open) {
 											rows.push(
-												h('tr', { key: `${key}-detail`, className: 'tr-detail-row' }, h('td', { colSpan: 10, className: 'tr-detail' }, reviewDetail(key, record.review))),
+												h('tr', { key: `${key}-detail`, className: 'tr-detail-row' }, h('td', { colSpan: 10, className: 'tr-detail' }, reviewDetail(key, record.review, record.review_meta))),
 											);
 										}
 										return rows;

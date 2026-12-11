@@ -15,11 +15,11 @@ flowchart TD
     G -- approve --> I[approve<br/>三维度全部成立]
     G -- needs_info --> J[needs_info<br/>证据不足 / 字段缺失 / 质量不达标]
     G -- reject --> K[reject<br/>矛盾 / 不同域]
-    G -- 失败/超时/解析失败 --> L[fail-closed<br/>needs_info + parse_error<br/>findings 置 unverified/unknown]
+    G -- 失败/超时/解析失败 --> L[fail-closed<br/>needs_info + llm_unavailable/parse_error<br/>findings 置 unverified/unknown<br/>跳过基线表]
     I --> V{L2 基线表一致性<br/>fail-closed}
     J --> V
     K --> V
-    L --> V
+    L --> M
     V -- 模型更宽松 --> W[降档到基线<br/>verdict_inconsistent=true]
     V -- 一致 / 模型更严 --> X[采纳模型结论<br/>更严时 conservative=true]
     W --> M[组装结果报文<br/>evidences 守恒 · root_cause/drafts 原样回填<br/>orchestrator: msg_type=result / data_source=gate3 / 删 ttl_ms]
@@ -59,7 +59,8 @@ flowchart TD
                                                  approve  needs_info reject  失败/超时/解析失败
                                                    |        |        |         |
                                                 全部成立  不足/缺失  矛盾/不同域  fail-closed
-                                                   |        |        |    needs_info+parse_error
+                                                   |        |        |    needs_info+llm_unavailable/parse_error
+                                                   |        |        |    （跳过基线表，保留运维故障原因）
                                                     \       |       /        /
                                                      L2 基线表一致性校验 (fail-closed)
                                                      放宽→降档 / 一致→采纳 / 偏严→采纳
@@ -94,7 +95,7 @@ Reviewer 只接受纯 `{orchestrator, agent}` 对象（无外层信封）。`han
 - **三维度 × 平台**：root_cause（confirmed/unverified/contradicted）× priority（match/mismatch/unknown）× assignee（同域判定）。平台按 `drafts` 存在性识别，只认 `jira` / `azure_devops`；**无 "ticket" fallback**，两者都缺时平台集合为空（基线视为 approve）。
 - **证据唯一来源是 `evidence_refs`**：drafts 内嵌 evidence 视作备注。预取开关 `evidenceFetch.enabled` 默认关；开启后 fetched 内容为首要根据，单条拉取失败降级 `inaccessible`，不阻塞整体评审。
 - **环境一致性**：`drafts.*.environment` / `SystemInfo` 参与根因的环境一致性校验（版本不匹配 → 根因至多 unverified）。
-- **L2 基线表 fail-closed**：只拦模型比基线更宽松的结论（降档 + `verdict_inconsistent=true`）；模型更严则采纳（`conservative=true`）。LLM 失败/超时/解析非法 → `needs_info + parse_error`。
+- **L2 基线表 fail-closed**：只拦模型比基线更宽松的结论（降档 + `verdict_inconsistent=true`）；模型更严则采纳（`conservative=true`）。LLM 不可用/超时/网络错误 → `needs_info + llm_unavailable`（`review_meta.error_class` 标明 `timeout`/`network`/`http`/`no_client`）；模型输出无法解析 → `needs_info + parse_error`。两类失败都**跳过基线表**，避免 reason_code 被 `root_cause_unverified` 覆盖，`requested_evidence` 提示稍后重试而非补工单材料。
 - **打分（可选）**：LLM 返回 `scores`（三维度 0-100 + 按 40/30/30 加权的 total）时透出到 `agent.scores`。
 
 ### 单轮评审与轮次
@@ -107,6 +108,7 @@ Agent 只评一次；输出体**不含 `loop_seq`**。轮次控制（approve 下
 - `agent.evidences` = input `evidence_refs` 条数；`root_cause` / `drafts` / `task_id` / `draft_id` 原样回填；声明值（Priority）漂移被快照比对拦截并自动纠正。
 - **不回填**：`case_id` / `trace_id` / `duplicate_check` / `recommendation`。
 - `review` 只含 `agent_output`、各平台 `findings`、`verdict_inconsistent` / `conservative`、`requested_evidence`；**不含** `reason_code` / `evidence_refs`。
+- `agent.review_meta` 承载评审过程元信息：`agent_used`、`degraded`、`error_class`、`backend`、`model`、`latency_ms`，用于区分「运维故障」与「业务判定」。
 
 ### verdict 枚举（与 orchestrator 天然对齐）
 

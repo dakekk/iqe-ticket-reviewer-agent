@@ -13,7 +13,9 @@ import type {
   LlmReviewOutput,
   PlatformFindings,
   PlatformKey,
+  ReasonCode,
   ReviewBlock,
+  ReviewErrorClass,
   ReviewScores,
   RootCauseStatus,
   SimpleStatus,
@@ -222,11 +224,41 @@ export class ReviewTimeoutError extends Error {
   }
 }
 
-class ParseError extends Error {
+export class ParseError extends Error {
   constructor(message: string) {
     super(message)
     this.name = 'ParseError'
   }
+}
+
+/** 评审失败归类：把运维故障与模型输出问题分开，避免都压成「证据不足」。 */
+export interface ReviewFailure {
+  reasonCode: Extract<ReasonCode, 'llm_unavailable' | 'parse_error'>
+  errorClass: ReviewErrorClass
+  message: string
+}
+
+const NETWORK_ERROR_HINTS =
+  /fetch failed|ECONNREFUSED|ENOTFOUND|ECONNRESET|ETIMEDOUT|EAI_AGAIN|EHOSTUNREACH|socket hang up/i
+
+export function classifyReviewFailure(err: unknown): ReviewFailure {
+  const message = err instanceof Error ? (err.message || err.name) : String(err)
+  if (err instanceof ReviewTimeoutError) {
+    return { reasonCode: 'llm_unavailable', errorClass: 'timeout', message }
+  }
+  if (err instanceof ParseError) {
+    return { reasonCode: 'parse_error', errorClass: 'parse', message }
+  }
+  if (/llm client unavailable/i.test(message)) {
+    return { reasonCode: 'llm_unavailable', errorClass: 'no_client', message }
+  }
+  if (/^openai-compat http/i.test(message)) {
+    return { reasonCode: 'llm_unavailable', errorClass: 'http', message }
+  }
+  if (NETWORK_ERROR_HINTS.test(message)) {
+    return { reasonCode: 'llm_unavailable', errorClass: 'network', message }
+  }
+  return { reasonCode: 'llm_unavailable', errorClass: 'unknown', message }
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
@@ -559,6 +591,8 @@ export interface RunReviewResult {
   llmOutput: LlmReviewOutput
   agentText: string
   agentUsed: boolean
+  /** 模型输出存在结构性问题（维度缺失 / 枚举非法 / description 过短等）。 */
+  degraded: boolean
   parseRetry: number
   latencyMs: number
 }
@@ -651,6 +685,7 @@ export async function runTicketReview(options: RunReviewOptions): Promise<RunRev
       llmOutput: validated.review,
       agentText: lastText,
       agentUsed: true,
+      degraded: validated.degraded,
       parseRetry: 0,
       latencyMs,
     }

@@ -21,8 +21,35 @@ export type ReasonCode =
   | 'contradicted'
   | 'verdict_inconsistent'
   | 'parse_error'
+  /** LLM 调用失败：无客户端 / 网络 / HTTP / 超时。与「证据不足」区分开。 */
+  | 'llm_unavailable'
   | 'contract_error'
   | 'human_required'
+
+/** 评审失败类目（review_meta.error_class）。 */
+export type ReviewErrorClass =
+  | 'parse'
+  | 'timeout'
+  | 'network'
+  | 'http'
+  | 'no_client'
+  | 'unknown'
+
+/** 评审过程元信息（出站 output.agent.review_meta，运维排障用）。 */
+export interface ReviewMeta {
+  /** 是否真正调用了 LLM 并拿到结构合法的输出。 */
+  agent_used: boolean
+  /** 是否发生降级（LLM 不可用，或模型输出结构不达标）。 */
+  degraded: boolean
+  /** 失败类目；成功时缺省。 */
+  error_class?: ReviewErrorClass
+  /** LLM 后端。 */
+  backend?: 'dsh' | 'openai'
+  /** 使用的模型名（空表示走后端默认路由）。 */
+  model?: string
+  /** LLM 评审耗时（毫秒）。 */
+  latency_ms?: number
+}
 
 /** root_cause.status 三档。 */
 export type RootCauseStatus = 'confirmed' | 'unverified' | 'contradicted'
@@ -250,6 +277,8 @@ export interface TicketReviewOutput {
     root_cause?: RootCause
     drafts?: AgentDrafts
     review: ReviewBlock
+    /** 评审过程元信息（agent_used / degraded / error_class 等）。 */
+    review_meta?: ReviewMeta
     [key: string]: unknown
   }
 }

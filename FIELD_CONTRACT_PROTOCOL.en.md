@@ -276,9 +276,9 @@ After the model returns its verdict, the Reviewer compares it against a baseline
 - Model verdict equals baseline → adopt directly (reason_code uses the baseline cause).
 - Model stricter (conservative) → adopt the model verdict, set `review.conservative=true`; not a failure.
 - Model more lenient → **downgraded to the baseline**, set `review.verdict_inconsistent=true`; reason_code prefers the baseline's specific cause.
-- LLM call failure / timeout / parse failure → degrade to `needs_info` + `parse_error`, **findings** all set to `unverified` / `unknown` (`root_cause` is still echoed from input per §6.3, not rewritten to unverified).
+- LLM unavailable / timeout / network or HTTP error → degrade to `needs_info` + `llm_unavailable` (`agent.review_meta.error_class` = `timeout` / `network` / `http` / `no_client`); LLM responded but the output cannot be parsed → `needs_info` + `parse_error`. Both failure kinds **skip the baseline table**, set all **findings** to `unverified` / `unknown` (`root_cause` is still echoed from input per §6.3), and ask for a later retry instead of upstream ticket material.
 
-### 5.2 needs_info degraded mock (parse_error)
+### 5.2 needs_info degraded mock (llm_unavailable / parse_error)
 
 Routing key unchanged: `ci.result.reviewer.gate3`. Business degradation and normal results **share the same routing**, distinguished by `verdict / reason_code`.
 
@@ -288,7 +288,7 @@ Routing key unchanged: `ci.result.reviewer.gate3`. Business degradation and norm
   "agent": {
     "evidences": 0,
     "verdict": "needs_info",
-    "reason_code": "parse_error",
+    "reason_code": "llm_unavailable",
     "task_id": 11752202,
     "draft_id": "draft-117522-mode1-reset-approve",
     "root_cause": { "…input.agent.root_cause echoed unchanged (including upstream status)…" },
@@ -302,7 +302,7 @@ Routing key unchanged: `ci.result.reviewer.gate3`. Business degradation and norm
           "assignee":   { "status": "unknown",    "description": "agent output unavailable" }
         }
       },
-      "requested_evidence": ["add a resolvable original_case_log to evidence_refs (currently local paths or inaccessible links only)"]
+      "requested_evidence": ["review service temporarily unavailable, please retry later (no ticket material needed)"]
     }
   }
 }
@@ -335,6 +335,7 @@ Two technical paths produce no result at all:
 | `review.requested_evidence` | array | Present when non-empty (always for needs_info; for other verdicts only when the merged list is non-empty) |
 | `review.verdict_inconsistent` | bool | Present only when the model was lenient and got blocked |
 | `review.conservative` | bool | Present only when the model was stricter and its verdict was adopted |
+| `review_meta` | object | Review process metadata: `agent_used` / `degraded` / `error_class` (`parse`/`timeout`/`network`/`http`/`no_client`/`unknown`) / `backend` / `model` / `latency_ms` |
 
 ### 6.3 Envelope and business-field handling
 
@@ -361,6 +362,8 @@ On `verdict=needs_info` the Reviewer **must** provide a non-empty `review.reques
 | `priority_missing` | Fill Jira `Priority` and Azure `Microsoft.VSTS.Common.Priority` (both platforms consistent) | ticket_agent |
 | `assignee_missing` | Fill `assignee` / `System.AssignedTo` and confirm ownership | ticket_agent |
 | `contract_error` | Fill the `agent` business fields (current code appends a fixed hint + `contract_violation` details) | ticket_agent |
+| `llm_unavailable` | Review service temporarily unavailable, retry later (no material needed) | Orchestration layer / ops |
+| `parse_error` | Review model output abnormal, retry later (no material needed) | Orchestration layer / ops |
 
 **The rework limit belongs to the orchestration layer**: at most two rounds (first round + one rework); beyond two rounds the orchestration layer marks `human_required` for manual handling — the Reviewer never emits `human_required`.
 
@@ -374,7 +377,8 @@ All business results from the Reviewer (degradations included) are published to 
 |-|-|-|
 | `approve` | `ok` | Forward to the next-stage Agent |
 | `needs_info` | `root_cause_unverified` / `priority_missing` / `assignee_missing` | Send back upstream to fill fields (≤2 rounds) |
-| `needs_info` | `parse_error` / `contract_error` | Technical / contract failure; send back upstream to fix and re-dispatch |
+| `needs_info` | `llm_unavailable` / `parse_error` | Review service unavailable / model output abnormal; **do not send back upstream for material** — delayed re-dispatch or manual handling (P1 plan) |
+| `needs_info` | `contract_error` | Technical / contract failure; send back upstream to fix and re-dispatch |
 | `reject` | `contradicted` / `verdict_inconsistent` | Terminate + keep audit |
 | — | — | Beyond two rounds → orchestration layer marks `human_required` for manual handling |
 

@@ -20,7 +20,7 @@ Ticket Review Agent 是 DSH（DeepSeek Harness）里的一个 LLM 工单评审�
 | `reject` → 终止 + 留审计 | 编排层 |
 | `orchestrator` 信封字段校验 | 编排层。Agent 不校验 |
 
-Agent 不做 loop、不产 `human_required`。`parse_error / contract_error / verdict_inconsistent` 由 Agent 产出，编排层据此决定是否人工介入。
+Agent 不做 loop、不产 `human_required`。`llm_unavailable / parse_error / contract_error / verdict_inconsistent` 由 Agent 产出，编排层据此决定是否人工介入。`llm_unavailable` 表示 LLM 运维故障（无客户端 / 网络 / HTTP / 超时），与业务性的 `root_cause_unverified` 严格区分。
 
 ## 2. 运行形态与入口
 
@@ -139,6 +139,14 @@ q.orch.reviewer.gate3
       "priority":   { "status", "score": 0-100, "detail" },
       "ownership":  { "status", "score": 0-100, "detail" },
       "total": 0-100
+    },
+    "review_meta": {             // 评审过程元信息（运维排障用）
+      "agent_used": true,        // 是否真正拿到 LLM 结构合法输出
+      "degraded": false,         // LLM 不可用或输出结构不达标时为 true
+      "error_class": "timeout",  // 仅失败时出现：parse|timeout|network|http|no_client|unknown
+      "backend": "openai",
+      "model": "gate3-8b",
+      "latency_ms": 1234
     }
   }
 }
@@ -172,7 +180,7 @@ q.orch.reviewer.gate3
 ② freezeDeclaredSnapshot（Priority/assignee/evidence_refs 等读入即冻结）
 ②.5 证据预取（evidenceFetch.enabled 开关；失败降级不阻塞）
 ③ buildPromptBundle（System + User-D[rubric v2.5 + data_bundle] + User-S[JSON Schema]）
-④ runTicketReview（LLM 调用 + 解析 + 结构校验；失败/解析失败 → needs_info + parse_error）
+④ runTicketReview（LLM 调用 + 解析 + 结构校验；失败归类为 llm_unavailable / parse_error → needs_info，且**跳过基线表**）
 ⑤ checkVerdictConsistency（基线表 fail-closed，见 §8）
 ⑥ buildTicketReviewOutput（回填 + 快照比对 + 自动纠正；组装 review/scores）
 ⑦ publish {orchestrator, agent} 到 ci.result + ack
@@ -250,7 +258,19 @@ q.orch.reviewer.gate3
   - `DshAgentsClient`：`agents.create()` → `followup` + `whenIdle` + `snapshotEvents`，取最后一条 `assistant/message` 文本。
   - `OpenAiCompatClient`：`POST {baseUrl}/chat/completions`，`{model, messages:[user]}`。
 - 超时（`review.timeoutMs`，默认 900000ms）抛 `ReviewTimeoutError`。
-- **解析重试 1 次**：仅当模型无输出或抠不出 JSON 对象时重试；仍失败 → `ParseError` → 上层降级 `needs_info + parse_error`。
+- **解析重试 1 次**：仅当模型无输出或抠不出 JSON 对象时重试；仍失败 → `ParseError`。
+- **失败归类**（`classifyReviewFailure`）：区分运维故障与模型输出问题，并写入 `output.agent.review_meta`：
+
+  | 异常 | reason_code | error_class |
+  | --- | --- | --- |
+  | `ReviewTimeoutError` | `llm_unavailable` | `timeout` |
+  | 无 LLM 客户端 | `llm_unavailable` | `no_client` |
+  | OpenAI 兼容 HTTP 非 2xx | `llm_unavailable` | `http` |
+  | 网络错误（ECONNREFUSED / fetch failed 等） | `llm_unavailable` | `network` |
+  | `ParseError` | `parse_error` | `parse` |
+  | 其他 | `llm_unavailable` | `unknown` |
+
+  失败时直接产出 `needs_info` 并**跳过基线表**，否则 reason_code 会被 `root_cause_unverified` 覆盖，运维故障与「证据不足」无法区分。`requested_evidence` 给「评审服务暂不可用，请稍后重试」或「评审模型输出异常，请稍后重试」，不引导上游补工单材料。
 - **结构校验**（`validateLlmOutput`）：
   - `verdict` 非合法枚举 → 默认 `needs_info` 并记 issue。
   - 平台 findings：`status` 必须落枚举；`description` 缺失或过短（<40）会记录 issue 并标记 degraded；description 占位（`....` / `略` 等）同样标记。
@@ -292,7 +312,8 @@ q.orch.reviewer.gate3
 | `priority_missing` | 优先级缺失/未知 | Agent |
 | `assignee_missing` | 责任人未知（且策略要求阻断） | Agent |
 | `verdict_inconsistent` | 模型结论与 findings 矛盾且无具体原因 | Agent |
-| `parse_error` | LLM 调用失败/超时/解析失败（降级 needs_info） | Agent |
+| `llm_unavailable` | LLM 不可用（无客户端 / 网络 / HTTP / 超时），降级 needs_info | Agent |
+| `parse_error` | 模型有输出但无法解析为合法 JSON，降级 needs_info | Agent |
 | `contract_error` | L1 校验失败 / 回填声明值漂移 | Agent |
 | `human_required` | **编排层**在两轮 needs_info 后标记；Agent 不产出 | 编排层 |
 
@@ -370,8 +391,8 @@ agent:
 
 ## 13. 状态、面板与 HTTP
 
-- `ReviewState`（[`state.ts`](dsh-plugin-ticket-reviewer/src/state.ts)）：最近记录（默认上限 100）+ 计数（received/approved/needs_info/rejected/human_required/errors）+ 并发/分页；JSON 文件防抖持久化（`persistence.ts`），重启时把残留 `processing` 置 `error`。
-- 记录字段：`msg_id`（= task_id）、`case_id`、`draft_id`、`loop_seq`（记 1）、`evidences_count`、`platforms`、`status`、`verdict`、`reason_code`、`scores`、`review`（裁剪 `agent_text_preview` 到 300 字，另含 `evidence_refs` 供面板展示）、耗时。
+- `ReviewState`（[`state.ts`](dsh-plugin-ticket-reviewer/src/state.ts)）：最近记录（默认上限 100）+ 计数（received/approved/needs_info/rejected/human_required/errors/llm_ok/llm_error/llm_timeout/degraded）+ 并发/分页；JSON 文件防抖持久化（`persistence.ts`），重启时把残留 `processing` 置 `error`。
+- 记录字段：`msg_id`（= task_id）、`case_id`、`draft_id`、`loop_seq`（记 1）、`evidences_count`、`platforms`、`status`、`verdict`、`reason_code`、`scores`、`review_meta`（agent_used / degraded / error_class / backend / model / latency_ms）、`review`（裁剪 `agent_text_preview` 到 300 字，另含 `evidence_refs` 供面板展示）、耗时。
 - **DSH 面板**（`src/server.ts` + `client.js`）：
   - `GET /ticket-review/state`、`POST /ticket-review/concurrency`、`POST /ticket-review/page-size`。
   - `client.js` 注册侧边栏入口与主页面，2s 轮询，支持并发/每页调整。

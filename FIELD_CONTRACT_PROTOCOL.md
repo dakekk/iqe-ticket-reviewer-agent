@@ -277,9 +277,9 @@ Queue：`q.orch.reviewer.gate3`
 - 模型结论与基线一致 → 直接采纳（reason_code 用基线原因）。
 - 模型更严（保守）→ 采纳模型结论，`review.conservative=true`，不算失败。
 - 模型更宽松 → **降档到基线**，`review.verdict_inconsistent=true`；reason_code 优先用基线具体原因。
-- LLM 调用失败 / 超时 / 解析失败 → 降级 `needs_info` + `parse_error`，**findings** 全部置 `unverified` / `unknown`（`root_cause` 仍按 §6.3 原样回填 input，不改成 unverified）。
+- LLM 不可用 / 超时 / 网络或 HTTP 错误 → 降级 `needs_info` + `llm_unavailable`（`agent.review_meta.error_class` 标明 `timeout` / `network` / `http` / `no_client`）；模型有输出但无法解析 → `needs_info` + `parse_error`。两类失败均**跳过基线表**，`findings` 全部置 `unverified` / `unknown`（`root_cause` 仍按 §6.3 原样回填 input，不改成 unverified），`requested_evidence` 提示稍后重试而非补工单材料。
 
-### 5.2 needs_info 降级 Mock（parse_error）
+### 5.2 needs_info 降级 Mock（llm_unavailable / parse_error）
 
 Routing key 不变：`ci.result.reviewer.gate3`。业务降级与正常结果**走同一路由**，靠 `verdict / reason_code` 区分。
 
@@ -291,7 +291,7 @@ Routing key 不变：`ci.result.reviewer.gate3`。业务降级与正常结果**�
     "draft_id": "draft-117522-mode1-reset-approve",
     "evidences": 0,
     "verdict": "needs_info",
-    "reason_code": "parse_error",
+    "reason_code": "llm_unavailable",
     "root_cause": { "…input.agent.root_cause 原样回填（含上游 status）…" },
     "drafts": { "…input.agent.drafts 原样回填…" },
     "review": {
@@ -303,7 +303,7 @@ Routing key 不变：`ci.result.reviewer.gate3`。业务降级与正常结果**�
           "assignee":   { "status": "unknown",    "description": "agent output unavailable" }
         }
       },
-      "requested_evidence": ["向 evidence_refs 补充可解析的 original_case_log（当前仅本地路径或不可访问链接）"]
+      "requested_evidence": ["评审服务暂不可用，请稍后重试（无需补充工单材料）"]
     }
   }
 }
@@ -336,6 +336,7 @@ Routing key 不变：`ci.result.reviewer.gate3`。业务降级与正常结果**�
 | `review.requested_evidence` | array | 非空时出现（needs_info 必有；其他 verdict 仅当合并后非空） |
 | `review.verdict_inconsistent` | bool | 仅模型放宽被拦时出现 |
 | `review.conservative` | bool | 仅模型偏严被采纳时出现 |
+| `review_meta` | object | 评审过程元信息：`agent_used` / `degraded` / `error_class`（`parse`/`timeout`/`network`/`http`/`no_client`/`unknown`）/ `backend` / `model` / `latency_ms` |
 
 ### 6.3 信封与业务字段保留
 
@@ -362,6 +363,8 @@ Reviewer 在 `verdict=needs_info` 时**必须**给出非空 `review.requested_ev
 | `priority_missing` | 补 Jira `Priority` 与 Azure `Microsoft.VSTS.Common.Priority`（两平台一致） | ticket_agent |
 | `assignee_missing` | 补 `assignee` / `System.AssignedTo` 并确认归属 | ticket_agent |
 | `contract_error` | 补 `agent` 业务字段（当前实现会附固定提示 + `contract_violation` 明细） | ticket_agent |
+| `llm_unavailable` | 评审服务暂不可用，请稍后重试（无需补材料） | 编排层 / 运维 |
+| `parse_error` | 评审模型输出异常，请稍后重试（无需补材料） | 编排层 / 运维 |
 
 **回补上限归编排层**：最多两轮（首轮 + 一次回补）；超过两轮由编排层标记 `human_required` 转人工——Reviewer 不产出 `human_required`。
 
@@ -375,7 +378,8 @@ Reviewer 的所有业务结果（含降级）都发布到 `ci.result.reviewer.ga
 |-|-|-|
 | `approve` | `ok` | 传给下一层 Agent |
 | `needs_info` | `root_cause_unverified` / `priority_missing` / `assignee_missing` | 传回上游补字段（≤2 轮） |
-| `needs_info` | `parse_error` / `contract_error` | 技术性 / 契约性失败，传回上游修复重投 |
+| `needs_info` | `llm_unavailable` / `parse_error` | 评审服务不可用 / 模型输出异常，**不要回上游补材料**；延迟重投或转人工（P1 规划） |
+| `needs_info` | `contract_error` | 技术性 / 契约性失败，传回上游修复重投 |
 | `reject` | `contradicted` / `verdict_inconsistent` | 终止 + 留审计 |
 | — | — | 超过两轮 → 编排层标记 `human_required` 转人工 |
 

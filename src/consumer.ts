@@ -29,7 +29,14 @@ import {
 } from './ingest.js'
 import { buildPromptBundle } from './prompt.js'
 import type { ReviewConfig } from './reviewer.js'
-import { runTicketReview, AgentsService, LlmClient, DshAgentsClient, OpenAiCompatClient } from './reviewer.js'
+import {
+  runTicketReview,
+  classifyReviewFailure,
+  AgentsService,
+  LlmClient,
+  DshAgentsClient,
+  OpenAiCompatClient,
+} from './reviewer.js'
 import { fetchEvidenceContents, type EvidenceContent } from './evidence.js'
 import {
   checkVerdictConsistency,
@@ -42,6 +49,7 @@ import type {
   CommandEnvelope,
   LlmReviewOutput,
   ReviewBlock,
+  ReviewMeta,
   TicketReviewInput,
   TicketReviewOutput,
 } from './types.js'
@@ -52,6 +60,11 @@ export const DEFAULT_STATE_FILE = join(
 )
 
 export const MAX_LOOP_SEQ = 2
+
+/** LLM 不可用时给上游的提示：这是运维故障，不要让上游去补工单材料。 */
+const REVIEW_UNAVAILABLE_EVIDENCE = '评审服务暂不可用，请稍后重试（无需补充工单材料）'
+/** 模型输出了但无法解析：同样是可重试的模型侧问题。 */
+const REVIEW_PARSE_ERROR_EVIDENCE = '评审模型输出异常，请稍后重试（无需补充工单材料）'
 
 // ──────────────────── 配置类型 ────────────────────
 
@@ -357,24 +370,84 @@ export async function processEnvelope(
   //   reject    → 编排层终止 + 审计
   //   needs_info → 编排层传回上游补字段，重新投递 reviewer（最多两轮，超 human_required）
 
-  let agentText = ''
-  let llmResult: LlmReviewOutput
   const promptBundle = buildPromptBundle(input, snapshot, undefined, evidenceContents)
   logger.info('ticket-review: reviewing platforms=%s', promptBundle.platforms.join('+'))
 
+  const reviewConfig = config.agent.review
+  const reviewMetaBase: Pick<ReviewMeta, 'backend' | 'model'> = {
+    backend: reviewConfig.backend,
+    ...(reviewConfig.model ? { model: reviewConfig.model } : {}),
+  }
+  const reviewStartedAt = Date.now()
+
   try {
     const result = await runTicketReview({
-      llm: buildLlmClient(agents, config.agent.review),
+      llm: buildLlmClient(agents, reviewConfig),
       prompt: promptBundle,
-      config: config.agent.review,
+      config: reviewConfig,
       logger,
     })
-    llmResult = result.llmOutput
-    agentText = result.agentText
+    const llmResult = result.llmOutput
+    const agentText = result.agentText
+
+    // ─── ④ verdict 一致性校验 ───
+    const consistency = checkVerdictConsistency(llmResult, config.agent.policy)
+    const allFindings: Record<string, unknown> = {}
+    for (const p of promptBundle.platforms) {
+      if ((llmResult as any)[p]) allFindings[p] = (llmResult as any)[p]
+    }
+
+    const finalVerdict = consistency.finalVerdict
+    const reasonCode = consistency.reasonCode
+    const requestEvidence = mergeRequestedEvidence(
+      finalVerdict,
+      llmResult.requested_evidence,
+      allFindings as any,
+    )
+
+    logger.info(
+      'ticket-review: verdict=%s reason=%s inconsistent=%s conservative=%s degraded=%s',
+      finalVerdict, reasonCode, consistency.inconsistent, consistency.conservative, result.degraded,
+    )
+
+    // ─── ⑤ 组装 ReviewBlock ───
+    const reviewBlockPayload: ReviewBlock = {
+      agent_output: { text: agentText.slice(0, 800) },
+    }
+    if (consistency.inconsistent) reviewBlockPayload.verdict_inconsistent = true
+    if (consistency.conservative) reviewBlockPayload.conservative = true
+    if (llmResult.jira) reviewBlockPayload.jira = { findings: llmResult.jira }
+    if (llmResult.azure_devops) reviewBlockPayload.azure_devops = { findings: llmResult.azure_devops }
+
+    // ─── ⑥ 最终 output ───
+    const reviewMeta: ReviewMeta = {
+      agent_used: true,
+      degraded: result.degraded,
+      ...reviewMetaBase,
+      latency_ms: result.latencyMs,
+    }
+    const { output } = buildTicketReviewOutput({
+      input,
+      snapshot,
+      llm: llmResult,
+      finalVerdict,
+      reasonCode,
+      review: reviewBlockPayload,
+      requestEvidence,
+      reviewMeta,
+    })
+
+    return { output, durationMs: Date.now() - start, reviewedByAgent: true }
   } catch (err) {
-    // parse_error / timeout → 降级 needs_info
+    // 运维故障（LLM 不可用 / 输出无法解析）：直接 fail-closed 为 needs_info。
+    // 不进入基线表——否则 reason_code 会被 root_cause_unverified 覆盖，
+    // 运维故障与「证据不足」在编排层无法区分。
+    const failure = classifyReviewFailure(err)
     const msg = errorText(err)
-    logger.error('ticket-review: agent call failed: %s', msg)
+    logger.error(
+      'ticket-review: agent call failed reason=%s errorClass=%s: %s',
+      failure.reasonCode, failure.errorClass, msg,
+    )
 
     const emptyFindings = Object.fromEntries(
       promptBundle.platforms.map((p) => [
@@ -386,56 +459,44 @@ export async function processEnvelope(
         },
       ]),
     )
-    llmResult = {
+    const llmResult: LlmReviewOutput = {
       verdict: 'needs_info',
-      verdict_reason: 'parse_error',
+      verdict_reason: failure.reasonCode,
       jira: emptyFindings.jira,
       azure_devops: emptyFindings.azure_devops,
     }
-    agentText = msg
+
+    const reviewBlock: ReviewBlock = { agent_output: { text: msg.slice(0, 800) } }
+    for (const p of promptBundle.platforms) {
+      const findings = (llmResult as any)[p]
+      if (findings) reviewBlock[p] = { findings }
+    }
+
+    const requestEvidence = [
+      failure.reasonCode === 'parse_error'
+        ? REVIEW_PARSE_ERROR_EVIDENCE
+        : REVIEW_UNAVAILABLE_EVIDENCE,
+    ]
+
+    const { output } = buildTicketReviewOutput({
+      input,
+      snapshot,
+      llm: llmResult,
+      finalVerdict: 'needs_info',
+      reasonCode: failure.reasonCode,
+      review: reviewBlock,
+      requestEvidence,
+      reviewMeta: {
+        agent_used: false,
+        degraded: true,
+        error_class: failure.errorClass,
+        ...reviewMetaBase,
+        latency_ms: Date.now() - reviewStartedAt,
+      },
+    })
+
+    return { output, durationMs: Date.now() - start, reviewedByAgent: false }
   }
-
-  // ─── ④ verdict 一致性校验 ───
-  const consistency = checkVerdictConsistency(llmResult, config.agent.policy)
-  const allFindings: Record<string, unknown> = {}
-  for (const p of promptBundle.platforms) {
-    if ((llmResult as any)[p]) allFindings[p] = (llmResult as any)[p]
-  }
-
-  const finalVerdict = consistency.finalVerdict
-  const reasonCode = consistency.reasonCode
-  const requestEvidence = mergeRequestedEvidence(
-    finalVerdict,
-    llmResult.requested_evidence,
-    allFindings as any,
-  )
-
-  logger.info(
-    'ticket-review: verdict=%s reason=%s inconsistent=%s conservative=%s',
-    finalVerdict, reasonCode, consistency.inconsistent, consistency.conservative,
-  )
-
-  // ─── ⑤ 组装 ReviewBlock ───
-  const reviewBlockPayload: ReviewBlock = {
-    agent_output: { text: agentText.slice(0, 800) },
-  }
-  if (consistency.inconsistent) reviewBlockPayload.verdict_inconsistent = true
-  if (consistency.conservative) reviewBlockPayload.conservative = true
-  if (llmResult.jira) reviewBlockPayload.jira = { findings: llmResult.jira }
-  if (llmResult.azure_devops) reviewBlockPayload.azure_devops = { findings: llmResult.azure_devops }
-
-  // ─── ⑥ 最终 output ───
-  const { output } = buildTicketReviewOutput({
-    input,
-    snapshot,
-    llm: llmResult,
-    finalVerdict,
-    reasonCode,
-    review: reviewBlockPayload,
-    requestEvidence,
-  })
-
-  return { output, durationMs: Date.now() - start, reviewedByAgent: true }
 }
 
 // ──────────────────── RabbitMQ 消费者类 ────────────────────
@@ -714,9 +775,10 @@ export class ReviewConsumer {
         },
       )
       this.logger.info(
-        '[MQ→] PUBLISHED → %s / %s  verdict=%s reason=%s scores=%s',
+        '[MQ→] PUBLISHED → %s / %s  verdict=%s reason=%s degraded=%s scores=%s',
         this.config.queue.resultExchange, this.config.queue.resultRoutingKey,
         result.output.agent.verdict, result.output.agent.reason_code,
+        result.output.agent.review_meta?.degraded ? 'yes' : 'no',
         result.output.agent.scores ? String((result.output.agent.scores as Record<string, unknown>).total ?? 'none') : 'none',
       )
       const outPreview = outputJson.length > 4096 ? outputJson.slice(0, 4096) + '…(truncated)' : outputJson
@@ -750,6 +812,10 @@ export class ReviewConsumer {
               : undefined,
         }
       }
+
+      // 评审过程元信息（LLM 成功/失败、降级原因）同时落状态记录与计数。
+      const reviewMeta = result.output.agent.review_meta
+      if (reviewMeta) this.state.noteReview(record, reviewMeta)
 
       // Agent 只做一轮评审，返回 verdict + reason_code。
       // human_required 是编排层的事（两轮 needs_info 后标记人工），Agent 不产出。

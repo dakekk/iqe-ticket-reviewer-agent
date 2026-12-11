@@ -120,6 +120,10 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
     <div class="card needs_info"><div class="val" id="c-needs_info">0</div><div class="lbl">needs_info</div></div>
     <div class="card reject"><div class="val" id="c-rejected">0</div><div class="lbl">reject</div></div>
     <div class="card error"><div class="val" id="c-errors">0</div><div class="lbl">error</div></div>
+    <div class="card approve"><div class="val" id="c-llm_ok">0</div><div class="lbl">LLM ok</div></div>
+    <div class="card error"><div class="val" id="c-llm_error">0</div><div class="lbl">LLM error</div></div>
+    <div class="card needs_info"><div class="val" id="c-llm_timeout">0</div><div class="lbl">LLM timeout</div></div>
+    <div class="card score"><div class="val" id="c-degraded">0</div><div class="lbl">degraded</div></div>
     <div class="card score"><div class="val" id="c-total">0</div><div class="lbl" data-i18n="totalReceived">total received</div></div>
   </div>
 
@@ -273,6 +277,10 @@ function render(d) {
   document.getElementById('c-needs_info').textContent = counters.needs_info || 0;
   document.getElementById('c-rejected').textContent = counters.rejected || 0;
   document.getElementById('c-errors').textContent = counters.errors || 0;
+  document.getElementById('c-llm_ok').textContent = counters.llm_ok || 0;
+  document.getElementById('c-llm_error').textContent = counters.llm_error || 0;
+  document.getElementById('c-llm_timeout').textContent = counters.llm_timeout || 0;
+  document.getElementById('c-degraded').textContent = counters.degraded || 0;
   const processingCount = (d.records || []).filter((r) => r.status === 'processing').length;
   document.getElementById('c-processing').textContent = processingCount;
   document.getElementById('c-total').textContent = counters.received || 0;
@@ -404,6 +412,20 @@ function buildDetailHtml(rec) {
       details.forEach((d) => { html += '<div style="font-size:11px;color:#555;margin:2px 0">• ' + d + '</div>'; });
       html += '</details>';
     }
+  }
+
+  // === 评审元信息（agent_used / degraded / error_class / 模型 / 耗时） ===
+  if (rec.review_meta) {
+    const m = rec.review_meta;
+    html += '<div class="d-block"><div class="d-block-title">Review meta</div>';
+    html += '<div style="font-size:12px;color:#555">'
+      + 'agent_used=' + (m.agent_used ? 'yes' : 'no')
+      + ' · degraded=' + (m.degraded ? 'yes' : 'no')
+      + (m.error_class ? ' · error=' + m.error_class : '')
+      + (m.backend ? ' · backend=' + m.backend : '')
+      + (m.model ? ' · model=' + m.model : '')
+      + (m.latency_ms != null ? ' · ' + m.latency_ms + 'ms' : '')
+      + '</div></div>';
   }
 
   // === review 块 ===

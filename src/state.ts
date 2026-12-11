@@ -4,6 +4,8 @@
  * 复用 gate3 state.ts 的结构（改成 ticket-review 的术语）。
  */
 
+import type { ReviewMeta } from './types.js'
+
 export type RecordStatus = 'processing' | 'approved' | 'needs_info' | 'rejected' | 'error' | 'human_required'
 
 /** 面板只关心的 review 摘要（与 ReviewBlock 同形但裁剪掉巨大的 agent_output.text）。 */
@@ -30,6 +32,8 @@ export interface ReviewRecord {
   review?: ReviewRecordBlock
   /** 层 1 打分系统（LLM 原生打分）。 */
   scores?: import('./types.js').ReviewScores
+  /** 评审过程元信息（agent_used / degraded / error_class 等）。 */
+  review_meta?: ReviewMeta
   error?: string
   received_at: number
   finished_at?: number
@@ -48,6 +52,14 @@ export interface ReviewSnapshot {
     rejected: number
     human_required: number
     errors: number
+    /** LLM 调用成功次数。 */
+    llm_ok: number
+    /** LLM 调用失败次数（超时也计入）。 */
+    llm_error: number
+    /** 其中因超时失败次数。 */
+    llm_timeout: number
+    /** 发生降级的结果数（LLM 不可用或输出结构不达标）。 */
+    degraded: number
   }
   records: ReviewRecord[]
 }
@@ -95,6 +107,10 @@ export class ReviewState {
     rejected: 0,
     human_required: 0,
     errors: 0,
+    llm_ok: 0,
+    llm_error: 0,
+    llm_timeout: 0,
+    degraded: 0,
   }
   private readonly persistence?: StatePersistence
 
@@ -186,6 +202,16 @@ export class ReviewState {
     record.error = error
     this.counters.errors += 1
     this.finish(record)
+  }
+
+  /** 记录一次评审的 LLM 过程元信息并累加对应计数。 */
+  noteReview(record: ReviewRecord, meta: ReviewMeta): void {
+    record.review_meta = meta
+    if (meta.agent_used) this.counters.llm_ok += 1
+    else this.counters.llm_error += 1
+    if (meta.error_class === 'timeout') this.counters.llm_timeout += 1
+    if (meta.degraded) this.counters.degraded += 1
+    this.persist()
   }
 
   snapshot(): ReviewSnapshot {

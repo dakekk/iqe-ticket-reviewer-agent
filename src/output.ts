@@ -20,6 +20,7 @@ import type {
   OrchestratorEnvelope,
   PlatformFindings,
   ReviewBlock,
+  ReviewMeta,
   ReasonCode,
   ResultEnvelope,
   SimpleStatus,
@@ -118,11 +119,13 @@ export function buildTicketReviewOutput(params: {
   reasonCode: ReasonCode
   review: ReviewBlock
   requestEvidence: string[] | undefined
+  /** 评审过程元信息（agent_used / degraded / error_class / model / latency_ms）。 */
+  reviewMeta?: ReviewMeta
 }): {
   output: TicketReviewOutput
   violations: ReturnType<typeof verifyBackfill>
 } {
-  const { input, snapshot, llm: _llm, finalVerdict, reasonCode, review, requestEvidence } = params
+  const { input, snapshot, llm: _llm, finalVerdict, reasonCode, review, requestEvidence, reviewMeta } = params
   const { orchestrator, agentSkeleton } = buildSkeleton(input)
 
   // output.agent.evidences 必须等于 len(input.evidence_refs) — 设计方案 7.2
@@ -151,6 +154,7 @@ export function buildTicketReviewOutput(params: {
       drafts: agentSkeleton.drafts,
       review: reviewForOutput,
       ...(_llm.scores ? { scores: _llm.scores } : {}),
+      ...(reviewMeta ? { review_meta: reviewMeta } : {}),
     },
   }
 
