@@ -1,0 +1,114 @@
+{
+  "orchestrator": {
+    "msg_id": "01JBQ8ZK4M2N7P3R5S6T8V9W0P",
+    "msg_type": "command",
+    "schema": "v1",
+    "produced_at": "2026-11-27T09:12:03Z",
+    "task_id": "01JBQ8ZK4M2N7P3R5S6T8V9W0c",
+    "sub_task_id": "sub-01J8Z6K2Q1",
+    "data_source": "monitor",
+    "step_id": "t1",
+    "attempt": 1,
+    "idempotency_key": "sub-01J8Z6K2Q1:t1:1",
+    "ttl_ms": 900000
+  },
+  "agent": {
+    "task_id": "01JBQ8ZJ0R6T2V4W6X8Y0Z2A4B",
+    "draft_id": "draft-demo-117522-mode1-reset-001",
+    "root_cause": {
+      "status": "confirmed",
+      "source": "mock_regression_agent",
+      "summary": "The issue is caused by a regression in the AMDGPU DKMS kernel driver GPU recovery path.",
+      "issue_domain": "dkms_kernel_driver",
+      "component": "amdgpu_dm",
+      "regression": {
+        "is_regression": true,
+        "guilty_commit": "mock-bad-commit"
+      },
+      "ownership": {
+        "triage_category": "Kernel Driver",
+        "triage_assignment": "AMDGPU Display",
+        "developer": "mock-developer"
+      }
+    },
+    "duplicate_check": {
+      "jira": {
+        "search_status": "not_run",
+        "candidates": []
+      },
+      "azure_devops": {
+        "search_status": "not_run",
+        "candidates": []
+      }
+    },
+    "drafts": {
+      "jira": {
+        "project": null,
+        "issue_type": "Defect",
+        "summary": "[Navi31][RAS] dc_dmub_srv_log_diagnostic_data: DMCUB error - collecting diagnostic data during mode1_reset",
+        "description": {
+          "affected_platforms": "Navi31 observed in Jenkins #117522.",
+          "environment": "Ubuntu 24.04.5 LTS, kernel 7.0.0-44-generic, DKMS dev/dkms-7.2 build 11017.",
+          "manual_reproduction": null,
+          "observed_result": "The original mode1_reset log shows: dc_dmub_srv_log_diagnostic_data: DMCUB error - collecting diagnostic data. Round 6 of 20 planned cycles.",
+          "regression_evidence": null,
+          "jenkins_link": "http://[REDACTED_IP]:8080/job/amd-staging-dkms-sustaining-dGPU/job/daily-test/job/bare-metal-pro-gfx/117522/"
+        },
+        "labels": [],
+        "program": "Navi31",
+        "targeted_asic": null,
+        "severity": null,
+        "regression": null,
+        "sw_blocker": null,
+        "triage_category": null,
+        "triage_assignment": null,
+        "reporter": null,
+        "assignee": null,
+        "Priority":"P2"
+      },
+      "azure_devops": {
+        "template_ref": null,
+        "fields": {
+          "System.WorkItemType": "Bug",
+          "System.TeamProject": null,
+          "System.Title": "[RAS][Navi31][DKMS 11017] mode1_reset: dc_dmub_srv_log_diagnostic_data: DMCUB error - collecting diagnostic data",
+          "System.AreaPath": null,
+          "System.IterationPath": null,
+          "System.AssignedTo": null,
+          "Microsoft.VSTS.Common.Priority": "P2",
+          "Microsoft.VSTS.Common.Severity": null,
+          "Custom.JiraKey": null,
+          "Microsoft.VSTS.TCM.ReproSteps": {
+            "testcase": "ras / mode1_reset",
+            "driver_install_command": null,
+            "test_command": null,
+            "planned_cycles": 20,
+            "observed_result": "Round 6: dc_dmub_srv_log_diagnostic_data: DMCUB error - collecting diagnostic data",
+            "jenkins_run": "http://[REDACTED_IP]:8080/job/amd-staging-dkms-sustaining-dGPU/job/daily-test/job/bare-metal-pro-gfx/117522/",
+            "case_log": "http://[REDACTED_IP]:8080/job/amd-staging-dkms-sustaining-dGPU/job/daily-test/job/bare-metal-pro-gfx/117522/artifact/suites/ras/logs/test_mode1_reset.log",
+            "regression_evidence": null
+          },
+          "Microsoft.VSTS.TCM.SystemInfo": {
+            "node": "[REDACTED_NODE]",
+            "asic": "Navi31",
+            "linux_distribution": "Ubuntu 24.04.5 LTS",
+            "kernel": "7.0.0-44-generic",
+            "driver_branch": "dev/dkms-7.2",
+            "dkms_build": "11017"
+          }
+        }
+      }
+    },
+    "recommendation": "create",
+    "evidence_refs": [
+      {
+        "type": "original_case_log",
+        "uri": "http://[REDACTED_IP]:8080/job/amd-staging-dkms-sustaining-dGPU/job/daily-test/job/bare-metal-pro-gfx/117522/artifact/suites/ras/logs/test_mode1_reset.log"
+      },
+      {
+        "type": "mock_rerun_log",
+        "uri": "/home/mahan/Downloads/test_mode1_reset.log"
+      }
+    ]
+  }
+}

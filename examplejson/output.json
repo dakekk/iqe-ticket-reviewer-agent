@@ -1,0 +1,138 @@
+{
+  "orchestrator": {
+    "msg_id": "01JBQ8ZK4M2N7P3R5S6T8V9W0P",
+    "msg_type": "result",
+    "schema": "v1",
+    "produced_at": "2026-11-27T09:12:03Z",
+    "task_id": "01JBQ8ZK4M2N7P3R5S6T8V9W0c",
+    "sub_task_id": "sub-01J8Z6K2Q1",
+    "data_source": "gate3",
+    "step_id": "t1",
+    "attempt": 1,
+    "idempotency_key": "sub-01J8Z6K2Q1:t1:1"
+  },
+  "agent": {
+    "task_id": "01JBQ8ZJ0R6T2V4W6X8Y0Z2A4B",
+    "draft_id": "draft-demo-117522-mode1-reset-001",
+    "evidences": 2,
+    "verdict": "approve",
+    "reason_code": "ok",
+    "root_cause": {
+      "status": "confirmed",
+      "source": "mock_regression_agent",
+      "summary": "The issue is caused by a regression in the AMDGPU DKMS kernel driver GPU recovery path.",
+      "issue_domain": "dkms_kernel_driver",
+      "component": "amdgpu_dm",
+      "regression": {
+        "is_regression": true,
+        "guilty_commit": "mock-bad-commit"
+      },
+      "ownership": {
+        "triage_category": "Kernel Driver",
+        "triage_assignment": "AMDGPU Display",
+        "developer": "mock-developer"
+      }
+    },
+    "drafts": {
+      "jira": {
+        "project": null,
+        "issue_type": "Defect",
+        "summary": "[Navi31][RAS] dc_dmub_srv_log_diagnostic_data: DMCUB error - collecting diagnostic data during mode1_reset",
+        "description": {
+          "affected_platforms": "Navi31 observed in Jenkins #117522.",
+          "environment": "Ubuntu 24.04.5 LTS, kernel 7.0.0-44-generic, DKMS dev/dkms-7.2 build 11017.",
+          "manual_reproduction": null,
+          "observed_result": "The original mode1_reset log shows: dc_dmub_srv_log_diagnostic_data: DMCUB error - collecting diagnostic data. Round 6 of 20 planned cycles.",
+          "regression_evidence": null,
+          "jenkins_link": "http://[REDACTED_IP]:8080/job/amd-staging-dkms-sustaining-dGPU/job/daily-test/job/bare-metal-pro-gfx/117522/"
+        },
+        "labels": [],
+        "program": "Navi31",
+        "targeted_asic": null,
+        "severity": null,
+        "regression": null,
+        "sw_blocker": null,
+        "triage_category": null,
+        "triage_assignment": null,
+        "reporter": null,
+        "assignee": null,
+        "Priority": "P2"
+      },
+      "azure_devops": {
+        "template_ref": null,
+        "fields": {
+          "System.WorkItemType": "Bug",
+          "System.TeamProject": null,
+          "System.Title": "[RAS][Navi31][DKMS 11017] mode1_reset: dc_dmub_srv_log_diagnostic_data: DMCUB error - collecting diagnostic data",
+          "System.AreaPath": null,
+          "System.IterationPath": null,
+          "System.AssignedTo": null,
+          "Microsoft.VSTS.Common.Priority": "P2",
+          "Microsoft.VSTS.Common.Severity": null,
+          "Custom.JiraKey": null,
+          "Microsoft.VSTS.TCM.ReproSteps": {
+            "testcase": "ras / mode1_reset",
+            "driver_install_command": null,
+            "test_command": null,
+            "planned_cycles": 20,
+            "observed_result": "Round 6: dc_dmub_srv_log_diagnostic_data: DMCUB error - collecting diagnostic data",
+            "jenkins_run": "http://[REDACTED_IP]:8080/job/amd-staging-dkms-sustaining-dGPU/job/daily-test/job/bare-metal-pro-gfx/117522/",
+            "case_log": "http://[REDACTED_IP]:8080/job/amd-staging-dkms-sustaining-dGPU/job/daily-test/job/bare-metal-pro-gfx/117522/artifact/suites/ras/logs/test_mode1_reset.log",
+            "regression_evidence": null
+          },
+          "Microsoft.VSTS.TCM.SystemInfo": {
+            "node": "[REDACTED_NODE]",
+            "asic": "Navi31",
+            "linux_distribution": "Ubuntu 24.04.5 LTS",
+            "kernel": "7.0.0-44-generic",
+            "driver_branch": "dev/dkms-7.2",
+            "dkms_build": "11017"
+          }
+        }
+      }
+    },
+    "review": {
+      "agent_output": {
+        "text": "{\"verdict\":\"approve\",\"verdict_reason\":\"三维度双平台均成立\",\"jira\":{...},\"azure_devops\":{...},\"scores\":{...}}"
+      },
+      "jira": {
+        "findings": {
+          "root_cause": {
+            "status": "confirmed",
+            "description": "evidence_refs 含 type=original_case_log 且 URI 可解析；summary、issue_domain、component 与 ownership 同域自洽，observed_result 与草稿一致。"
+          },
+          "priority": {
+            "status": "match",
+            "description": "guilty_commit(+1) 与稳定复现(+1) 落在 1~3 档即 P2，与声明的 P2 同档，无需改档。"
+          },
+          "assignee": {
+            "status": "match",
+            "description": "triage_assignment=AMDGPU Display 与 component=amdgpu_dm 同域成立；assignee=null 仅待落地，不影响归属判定。"
+          }
+        }
+      },
+      "azure_devops": {
+        "findings": {
+          "root_cause": {
+            "status": "confirmed",
+            "description": "证据链与根因一致，ReproSteps.case_log 可访问且版本与 SystemInfo 的 kernel/驱动分支匹配。"
+          },
+          "priority": {
+            "status": "match",
+            "description": "影响面与 Jira 侧一致，Microsoft.VSTS.Common.Priority=P2 与建议档位同档。"
+          },
+          "assignee": {
+            "status": "match",
+            "description": "System.AssignedTo 为空属于待落地字段，ownership 归属与 component 同域，判定成立。"
+          }
+        }
+      }
+    },
+    "scores": {
+      "root_cause": { "status": "confirmed", "score": 100, "detail": "根因与证据、环境、草稿现象均自洽" },
+      "priority": { "status": "match", "score": 100, "detail": "P2 与代理评分档位一致" },
+      "ownership": { "status": "match", "score": 100, "detail": "归属与 component 同域" },
+      "total": 100
+    }
+  }
+}
