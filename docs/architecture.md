@@ -29,7 +29,7 @@ Agent 不做 loop、不产 `human_required`。`llm_unavailable / parse_error / c
 - `apply(ctx, config)` → `resolveConfig(config)` → `new ReviewConsumer(...)`。
 - 挂载时 `ctx.effect(() => { consumer.start(); return () => consumer.stop() })`，卸载即优雅关闭 MQ 连接。
 - 条件注入：
-  - `webServer` 存在 → 注册面板路由（`/ticket-review/*`，见 `src/server.ts`）。
+  - `webServer` 存在 → 注册面板路由（`/ticket-review/*`，见 `src/web/server.ts`）。
   - `agents` 存在 → `consumer.setAgents(agents)`，LLM 走 DSH AgentsService。
   - `agentDefaultModel` 存在 → 用宿主默认 provider/model 补 `review` 路由（仅在配置为空时）。
 - `agent.consoleLog=true` 时额外注册 stdout 日志导出器。
@@ -38,7 +38,7 @@ Agent 不做 loop、不产 `human_required`。`llm_unavailable / parse_error / c
 
 - 配置来源优先级：env 覆盖 > `TICKET_REVIEW_CONFIG` 配置文件（`.yaml/.yml` 按 YAML，其余按 JSON）> `DEFAULT_CONFIG`。
 - 启动校验：**必须** `LLM_BACKEND=openai`、`LLM_BASE_URL`、`LLM_MODEL` 齐全，否则启动即退出（`validateLlmBackend`）。
-- 内嵌 HTTP dashboard（`src/http.ts`，默认端口 8787，`AGENT_HTTP_PORT=0` 关闭）。
+- 内嵌 HTTP dashboard（`src/web/http.ts`，默认端口 8787，`AGENT_HTTP_PORT=0` 关闭）。
 - 信号处理：`SIGTERM/SIGINT` → 先关 HTTP、再 `consumer.stop()`（flush 状态 + 关 MQ）；`uncaughtException` / `unhandledRejection` 记录后 `exit(1)`。
 - 未 ack 消息由 RabbitMQ 自动 requeue（at-least-once）。
 
@@ -75,7 +75,7 @@ q.orch.reviewer.gate3
 { "orchestrator": {}, "agent": {} }
 ```
 
-`handleDelivery` 的判定（`src/consumer.ts`）：
+`handleDelivery` 的判定（`src/core/consumer.ts`）：
 
 - JSON 解析失败 / 消息体不是对象 / 缺 `.agent` → `nack(msg, false, false)` 进 `ci.dlx`，**不产 result**。
 - 通过后统一塞成内部 `CommandEnvelope`（`payload.input = body`），`msg_id` 取 `orchestrator.task_id`，缺失回退 `orchestrator.msg_id`。
@@ -89,7 +89,7 @@ q.orch.reviewer.gate3
 
 ## 4. 数据契约（纯 `{orchestrator, agent}`）
 
-示例见 `examplejson/input.json` / `examplejson/output.json`。
+示例见 `../examples/protocol/v1/input.json` / `../examples/protocol/v1/output.json`。
 
 ### 4.1 input
 
@@ -156,7 +156,7 @@ q.orch.reviewer.gate3
 
 - **回填** `task_id` / `draft_id`（取自 `input.agent`）；**不含** `loop_seq`、`case_id` / `trace_id`、`duplicate_check`、`recommendation`——输出 `agent` 只组装上表字段。
 - `review` **不含** `reason_code` 与 `evidence_refs`：结论真源是 `agent.verdict` / `agent.reason_code`，证据引用不回填到 `review`。
-- `orchestrator` 并非逐字透传：`msg_type`→`result`、`data_source`→`gate3`、删除 `ttl_ms`（见 `buildSkeleton`，`src/output.ts`）。
+- `orchestrator` 并非逐字透传：`msg_type`→`result`、`data_source`→`gate3`、删除 `ttl_ms`（见 `buildSkeleton`，`src/core/output.ts`）。
 - `root_cause` 原样回填（含 `status`），Agent 不按 verdict 改写上游声明值。
 - `drafts` 原样回填；声明值漂移会被快照比对拦截并自动纠正（见 §10）。
 
@@ -165,7 +165,7 @@ q.orch.reviewer.gate3
 分两层：
 
 1. **消息层**（`handleDelivery`）：消息体是 JSON 对象且 `.agent` 是对象；否则进 DLQ。
-2. **管道内 L1**（`validateContract`，`src/ingest.ts`）：仅校验 `input` 是对象、`input.agent` 是对象。不校验 `drafts` / `root_cause` / 追溯标识等业务字段——字段缺失交给 LLM 判 `needs_info`。
+2. **管道内 L1**（`validateContract`，`src/core/ingest.ts`）：仅校验 `input` 是对象、`input.agent` 是对象。不校验 `drafts` / `root_cause` / 追溯标识等业务字段——字段缺失交给 LLM 判 `needs_info`。
 
 `validateContract` 失败（正常 MQ 路径下已被消息层拦掉）→ 不调 LLM，直接产 `needs_info + contract_error`：`review.agent_output.text` 写违规明细，`review.requested_evidence` 追加固定提示与 `contract_violation: <field: reason; …>`。
 
@@ -173,7 +173,7 @@ q.orch.reviewer.gate3
 
 ## 5. 处理流水线
 
-`src/consumer.ts` `processEnvelope`：
+`src/core/consumer.ts` `processEnvelope`：
 
 ```
 ① L1 校验 ──fail──▶ needs_info + contract_error（不进 LLM）
@@ -190,7 +190,7 @@ q.orch.reviewer.gate3
 
 ## 6. 三维度评审规则（rubric v2.5）
 
-对 jira / azure_devops **每个平台独立**输出三维度，不合并。平台按 `drafts` 存在性动态识别（`detectPlatforms`，`src/ingest.ts`）：只识别 `jira` 与 `azure_devops`；**没有 "ticket" fallback**，两者都缺时平台集合为空。
+对 jira / azure_devops **每个平台独立**输出三维度，不合并。平台按 `drafts` 存在性动态识别（`detectPlatforms`，`src/core/ingest.ts`）：只识别 `jira` 与 `azure_devops`；**没有 "ticket" fallback**，两者都缺时平台集合为空。
 
 ### 6.1 根因 root_cause
 
@@ -252,7 +252,7 @@ q.orch.reviewer.gate3
 
 ## 7. LLM 调用、解析与结构校验
 
-[`reviewer.ts`](dsh-plugin-ticket-reviewer/src/reviewer.ts) / [`parse.ts`](dsh-plugin-ticket-reviewer/src/parse.ts)：
+[`reviewer.ts`](../src/review/reviewer.ts) / [`parse.ts`](../src/review/parse.ts)：
 
 - **LlmClient 抽象**，两种实现：
   - `DshAgentsClient`：`agents.create()` → `followup` + `whenIdle` + `snapshotEvents`，取最后一条 `assistant/message` 文本。
@@ -280,7 +280,7 @@ q.orch.reviewer.gate3
 
 ## 8. verdict 一致性校验（fail-closed）
 
-[`consistency.ts`](dsh-plugin-ticket-reviewer/src/consistency.ts)：模型给结论，基线表比对，**只拦模型比基线更宽松的情况**。基线只在"有 findings 的平台"上计算；无 findings 时基线为 `approve / ok`。
+[`consistency.ts`](../src/review/consistency.ts)：模型给结论，基线表比对，**只拦模型比基线更宽松的情况**。基线只在"有 findings 的平台"上计算；无 findings 时基线为 `approve / ok`。
 
 基线判定（顺序即优先级，命中即停）：
 
@@ -319,7 +319,7 @@ q.orch.reviewer.gate3
 
 ## 10. 输出回填与守恒
 
-[`output.ts`](dsh-plugin-ticket-reviewer/src/output.ts)：
+[`output.ts`](../src/core/output.ts)：
 
 - `agent.evidences` = `snapshot.evidence_count` = `len(input.agent.evidence_refs)`，守恒。
 - `agent.task_id` / `agent.draft_id` 从 `input.agent` 原样回填。
@@ -330,7 +330,7 @@ q.orch.reviewer.gate3
 
 ## 11. 证据预取（evidenceFetch，可配置开关）
 
-[`evidence.ts`](dsh-plugin-ticket-reviewer/src/evidence.ts)。默认**关闭**；上真实环境后在配置里打开。
+[`evidence.ts`](../src/evidence/evidence.ts)。默认**关闭**；上真实环境后在配置里打开。
 
 ```yaml
 agent:
@@ -362,7 +362,7 @@ agent:
 
 ## 12. 配置项
 
-`resolveConfig`（[`consumer.ts`](dsh-plugin-ticket-reviewer/src/consumer.ts)）与 `DEFAULT_CONFIG`：
+`resolveConfig`（[`consumer.ts`](../src/core/consumer.ts)）与 `DEFAULT_CONFIG`：
 
 ```yaml
 amqp:    { protocol: amqp, hostname: 127.0.0.1, port: 5672, vhost: /ci, username: gate3,
@@ -391,12 +391,12 @@ agent:
 
 ## 13. 状态、面板与 HTTP
 
-- `ReviewState`（[`state.ts`](dsh-plugin-ticket-reviewer/src/state.ts)）：最近记录（默认上限 100）+ 计数（received/approved/needs_info/rejected/human_required/errors/llm_ok/llm_error/llm_timeout/degraded）+ 并发/分页；JSON 文件防抖持久化（`persistence.ts`），重启时把残留 `processing` 置 `error`。
+- `ReviewState`（[`state.ts`](../src/runtime/state.ts)）：最近记录（默认上限 100）+ 计数（received/approved/needs_info/rejected/human_required/errors/llm_ok/llm_error/llm_timeout/degraded）+ 并发/分页；JSON 文件防抖持久化（`persistence.ts`），重启时把残留 `processing` 置 `error`。
 - 记录字段：`msg_id`（= task_id）、`case_id`、`draft_id`、`loop_seq`（记 1）、`evidences_count`、`platforms`、`status`、`verdict`、`reason_code`、`scores`、`review_meta`（agent_used / degraded / error_class / backend / model / latency_ms）、`review`（裁剪 `agent_text_preview` 到 300 字，另含 `evidence_refs` 供面板展示）、耗时。
-- **DSH 面板**（`src/server.ts` + `client.js`）：
+- **DSH 面板**（`src/web/server.ts` + `client.js`）：
   - `GET /ticket-review/state`、`POST /ticket-review/concurrency`、`POST /ticket-review/page-size`。
   - `client.js` 注册侧边栏入口与主页面，2s 轮询，支持并发/每页调整。
-- **standalone HTTP**（`src/http.ts` + `src/ui.ts`）：
+- **standalone HTTP**（`src/web/http.ts` + `src/web/ui.ts`）：
   - `GET /`（内嵌单文件 HTML 面板）、`GET /healthz`、`GET /readyz`、`GET /api/status`、`GET /api/records/:id`。
 
 ## 14. 部署与运行
@@ -426,7 +426,7 @@ dsh --profile gate3-8b --no-open     # web 端口 3080
 | --- | --- |
 | `node scripts/send-command.mjs [file.json]` | 向 `q.agent.reviewer.gate3` 发布纯 `{orchestrator, agent}` 并等待回包；`--reason=approve\|reject\|needs_info` 生成对应场景 |
 | `node scripts/send-orch-envelope.mjs [file]` | 用编排层账号（`ci_orch`）投递 command |
-| `node mq-check.mjs` | 查消费/结果队列深度并监听结果 |
+| `node scripts/mq-check.mjs` | 查消费/结果队列深度并监听结果 |
 | `scripts/e2e.mjs` + `e2e-consistency.mjs` | mock LLM 的端到端回归（不依赖真实 MQ） |
 
 覆盖场景：

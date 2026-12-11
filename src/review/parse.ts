@@ -5,7 +5,7 @@
  * 但适配 LlmReviewOutput 的形状（verdict 在顶层，不是 review.verdict）。
  */
 
-import type { LlmReviewOutput, PlatformFindings, RootCauseStatus, SimpleStatus } from './types.js'
+import type { LlmReviewOutput, PlatformFindings, RootCauseStatus, SimpleStatus } from '../types.js'
 
 const ALLOWED_VERDICTS = ['approve', 'needs_info', 'reject'] as const
 const ALLOWED_ROOT_CAUSE: readonly string[] = ['confirmed', 'unverified', 'contradicted'] as const

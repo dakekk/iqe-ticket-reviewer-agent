@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /** 额外测试：一致性校验两个关键口径 + human_required 场景。 */
 
-import { checkVerdictConsistency, mergeRequestedEvidence } from '../dist/consistency.js'
-import { buildTicketReviewOutput } from '../dist/output.js'
+import { checkVerdictConsistency, mergeRequestedEvidence } from '../dist/review/consistency.js'
+import { buildTicketReviewOutput } from '../dist/core/output.js'
 
 // ─── 场景 A：模型给 approve，但 root_cause=unverified（放宽 → fail-closed 降档 needs_info） ───
 console.log('=== 场景 A：verdict_inconsistent（模型放宽被拦） ===')

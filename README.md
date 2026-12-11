@@ -29,19 +29,29 @@
 
 ```
 src/
-  consumer.ts        # RabbitMQ 消费循环 + processEnvelope 核心流水线
-  reviewer.ts        # LLM 调用抽象（LlmClient）、解析、结构校验与修复重试
-  prompt.ts          # 三段式 Prompt（System + rubric + JSON Schema）
-  ingest.ts          # 契约校验、平台识别、声明值快照冻结、回填校验
-  consistency.ts     # verdict 一致性校验（fail-closed）
-  output.ts          # 输出封装与回填守恒
-  evidence.ts        # 证据预取
-  state.ts           # 运行状态（记录、计数、并发、分页）
-  persistence.ts     # JSON 文件持久化（防抖 + 原子写）
-  http.ts / ui.ts    # standalone HTTP 服务与内嵌面板
-  server.ts          # DSH 插件路由
+  core/
+    consumer.ts      # RabbitMQ 消费循环 + processEnvelope 核心流水线
+    ingest.ts        # 契约校验、平台识别、声明值快照冻结、回填校验
+    output.ts        # 输出封装与回填守恒
+  review/
+    reviewer.ts      # LLM 调用抽象（LlmClient）、解析、结构校验与失败归类
+    prompt.ts        # 三段式 Prompt（System + rubric + JSON Schema）
+    parse.ts         # JSON 提取与校验
+    consistency.ts   # verdict 一致性校验（fail-closed）
+  evidence/
+    evidence.ts      # 证据预取
+  runtime/
+    state.ts         # 运行状态（记录、计数、并发、分页）
+    persistence.ts   # JSON 文件持久化（防抖 + 原子写）
+    logger.ts        # 日志（text / json）
+  web/
+    http.ts / ui.ts  # standalone HTTP 服务与内嵌面板
+    server.ts        # DSH 插件路由
   index.ts           # DSH 插件入口
   main.ts            # standalone 入口
+  types.ts           # 全量类型定义
+docs/                # 设计文档、字段契约、评审流程图
+examples/            # 协议样例（input / output）
 scripts/             # 联调与 e2e 脚本
 ```
 
@@ -136,7 +146,7 @@ export AMQP_PASSWORD=<your-password>
 dsh --profile <profile> --no-open
 ```
 
-插件通过 `src/server.ts` 暴露：
+插件通过 `src/web/server.ts` 暴露：
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -203,20 +213,21 @@ dsh --profile <profile> --no-open
 
 - `verdict` 唯一合法值：`approve` / `needs_info` / `reject`，**唯一真源是模型输出**，`review` 下不重复携带。
 - `agent.review` 不包含 `verdict`、`evidence_refs`、`reason_code`；`reason_code` 仅在 `agent.reason_code`。
-- `reason_code` 取值：`ok`、`contradicted`、`root_cause_unverified`、`priority_missing`、`assignee_missing`、`verdict_inconsistent`、`contract_error`、`parse_error`。
+- `reason_code` 取值：`ok`、`contradicted`、`root_cause_unverified`、`priority_missing`、`assignee_missing`、`verdict_inconsistent`、`llm_unavailable`、`contract_error`、`parse_error`。
 
 ---
 
 ## 已知行为：大模型不可用时
 
-当前评审**完全依赖大模型**，没有规则兜底的裁决能力。当 LLM 不可访问（网络不通 / 超时 / 返回无法解析）时：
+当前评审**完全依赖大模型**，没有规则兜底的裁决能力。当 LLM 不可访问（无客户端 / 网络不通 / HTTP 错误 / 超时）或输出无法解析时：
 
-- 结果统一降级为 `needs_info`，`reason_code = root_cause_unverified`
-- 三维度 findings 全部为 `unverified` / `unknown`，描述为 `agent output unavailable`
-- 面板状态为 `completed`（不是 `error`），错误信息保留在详情的「原始 LLM 输出」中
-- 编排层会把 `needs_info` 视为可补信息并重投，最多两轮后转 `human_required`
+- 结果仍为 `needs_info`，但 `reason_code` 区分故障类型：运维故障为 `llm_unavailable`，模型有输出但解析失败为 `parse_error`，不再被 `root_cause_unverified` 覆盖
+- `agent.review_meta` 记录 `agent_used=false`、`degraded=true`、`error_class`（parse / timeout / network / http / no_client / unknown）以及 backend / model / latency_ms
+- 三维度 findings 为 `unverified` / `unknown`，描述为 `agent output unavailable`；`requested_evidence` 提示「评审服务暂不可用，请稍后重试」，不引导上游补工单材料
+- 面板状态不是 `error`，错误信息保留在详情的「原始 LLM 输出」中
+- 编排层仍会把 `needs_info` 视为可补信息并重投，最多两轮后转 `human_required`
 
-因此模型故障期间，消息会被消耗掉重试次数。后续可考虑：故障分类（`llm_unavailable`）、连续失败熔断、缩短 `LLM_TIMEOUT_MS`、降级 `nack(requeue)` 等优化。
+因此模型故障期间，消息仍会消耗重试次数。后续可考虑：连续失败熔断、缩短 `LLM_TIMEOUT_MS`、降级 `nack(requeue)`、规则兜底等优化。
 
 ---
 
@@ -226,7 +237,7 @@ dsh --profile <profile> --no-open
 | --- | --- |
 | `node scripts/send-command.mjs [file.json]` | 向消费队列投递纯 `{orchestrator, agent}` 并等待回包 |
 | `node scripts/send-orch-envelope.mjs [file]` | 以编排层账号投递 command |
-| `node mq-check.mjs` | 查看队列深度并监听结果 |
+| `node scripts/mq-check.mjs` | 查看队列深度并监听结果 |
 | `npm run e2e` | mock LLM 的端到端回归（不依赖真实 MQ） |
 
 连接信息通过 `AMQP_URL` 注入，脚本内不内置任何口令。
@@ -235,7 +246,9 @@ dsh --profile <profile> --no-open
 
 ## 文档
 
-- [DESIGN.md](DESIGN.md)：完整设计文档（流水线、rubric、reason_code 全表、配置详解）
-- [FIELD_CONTRACT_PROTOCOL.md](FIELD_CONTRACT_PROTOCOL.md)：字段契约协议（中文）
-- [FIELD_CONTRACT_PROTOCOL.en.md](FIELD_CONTRACT_PROTOCOL.en.md)：字段契约协议（英文）
-- [gate3-reviewer-flow.md](gate3-reviewer-flow.md)：gate3 评审流程图
+- [docs/architecture.md](docs/architecture.md)：完整设计文档（流水线、rubric、reason_code 全表、配置详解）
+- [docs/field-contract.md](docs/field-contract.md)：字段契约协议（中文）
+- [docs/field-contract.en.md](docs/field-contract.en.md)：字段契约协议（英文）
+- [docs/pipeline.md](docs/pipeline.md)：gate3 评审流程图
+- [examples/protocol/v1/](examples/protocol/v1/)：协议样例（input / output）
+- [README.en.md](README.en.md)：English README

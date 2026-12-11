@@ -36,9 +36,9 @@
 import { readFileSync } from 'node:fs'
 import { parse as parseYaml } from 'yaml'
 import type { Logger } from '@deepseek-ai/cordis'
-import { resolveConfig, ReviewConsumer } from './consumer.js'
-import { createLogger } from './logger.js'
-import { HttpServer } from './http.js'
+import { resolveConfig, ReviewConsumer } from './core/consumer.js'
+import { createLogger } from './runtime/logger.js'
+import { HttpServer } from './web/http.js'
 
 // ──────────────────── Logger ────────────────────
 

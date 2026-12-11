@@ -9,7 +9,7 @@
  * fetch 永远不抛异常——单条失败不影响整条消息的评审流程。
  */
 
-import type { EvidenceRef } from './types.js'
+import type { EvidenceRef } from '../types.js'
 
 /** 单条证据拉取超时（ms）——默认值，可被 options 覆盖。 */
 export const EVIDENCE_FETCH_TIMEOUT_MS = 5000

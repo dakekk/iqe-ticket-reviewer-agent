@@ -20,9 +20,9 @@ import type {
   RootCauseStatus,
   SimpleStatus,
   Verdict,
-} from './types.js'
+} from '../types.js'
 import { extractJsonObject, parseReview } from './parse.js'
-import { detectPlatforms } from './ingest.js'
+import { detectPlatforms } from '../core/ingest.js'
 
 /** PromptBundle 形状（本地声明，prompt.ts 里的同形）。 */
 export interface PromptBundle {

@@ -9,8 +9,8 @@
 
 import { format } from 'node:util'
 import type { Context, Exporter } from '@deepseek-ai/cordis'
-import { ReviewConsumer, resolveConfig } from './consumer.js'
-import { registerReviewRoutes } from './server.js'
+import { ReviewConsumer, resolveConfig } from './core/consumer.js'
+import { registerReviewRoutes } from './web/server.js'
 
 export const name = 'ticket-review'
 

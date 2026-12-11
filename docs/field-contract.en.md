@@ -2,7 +2,7 @@
 
 Version: v1 · aligned with the current code (rubric v2.5 · single-round review architecture)
 
-Authority: [DESIGN.md](./DESIGN.md)
+Authority: [architecture.md](./architecture.md)
 
 Audience: orchestration integrators, upstream ticket_agent, downstream ticket consumers, Reviewer (Group B) maintainers
 

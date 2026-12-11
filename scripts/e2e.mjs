@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 端到端测试脚本：用 examplejson/input.json + mock LLM 结果
+ * 端到端测试脚本：用 examples/protocol/v1/input.json + mock LLM 结果
  * 跑通 ingest → prompt → consistency → output 完整链路，
  * 最后打印产出的 output.json 并验证关键契约点。
  */
@@ -13,13 +13,13 @@ const __dirname = dirname(fileURLToPath(import.meta.url))
 const root = resolve(__dirname, '..')
 
 const { validateContract, freezeDeclaredSnapshot, detectPlatforms, verifyBackfill } = await import(
-  '../dist/ingest.js'
+  '../dist/core/ingest.js'
 )
-const { buildPromptBundle } = await import('../dist/prompt.js')
-const { checkVerdictConsistency, mergeRequestedEvidence } = await import('../dist/consistency.js')
-const { buildTicketReviewOutput } = await import('../dist/output.js')
+const { buildPromptBundle } = await import('../dist/review/prompt.js')
+const { checkVerdictConsistency, mergeRequestedEvidence } = await import('../dist/review/consistency.js')
+const { buildTicketReviewOutput } = await import('../dist/core/output.js')
 
-const inputPath = resolve(root, 'examplejson/input.json')
+const inputPath = resolve(root, 'examples/protocol/v1/input.json')
 const rawInput = JSON.parse(readFileSync(inputPath, 'utf-8'))
 const input = rawInput
 
@@ -114,10 +114,8 @@ const { output, violations } = buildTicketReviewOutput({
     azure_devops: { findings: llmApprove.azure_devops },
     evidence_refs: snapshot.evidence_refs_raw,
   },
-  loopSeq: 1,
   requestEvidence: req1,
 })
-console.log('loop_seq:', output.agent.loop_seq)
 console.log('verdict:', output.agent.verdict)
 console.log('reason_code:', output.agent.reason_code)
 console.log('evidences:', output.agent.evidences)
@@ -155,8 +153,12 @@ assertions.push({
   detail: `got ${output.agent.review?.evidence_refs?.length}`,
 })
 
-// 7.4 loop_seq
-assertions.push({ name: 'loop_seq = 1', ok: output.agent.loop_seq === 1, detail: `got ${output.agent.loop_seq}` })
+// 7.4 loop_seq 不属于输出契约（轮次控制归编排层）
+assertions.push({
+  name: 'output 不含 loop_seq',
+  ok: output.agent.loop_seq === undefined,
+  detail: `got ${JSON.stringify(output.agent.loop_seq)}`,
+})
 
 // 7.5 没有回填 violation
 assertions.push({ name: '无回填 violation', ok: violations.length === 0, detail: violations.length + ' 条' })

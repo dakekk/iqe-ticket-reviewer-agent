@@ -27,8 +27,8 @@ import {
   ContractIssue,
   detectPlatforms,
 } from './ingest.js'
-import { buildPromptBundle } from './prompt.js'
-import type { ReviewConfig } from './reviewer.js'
+import { buildPromptBundle } from '../review/prompt.js'
+import type { ReviewConfig } from '../review/reviewer.js'
 import {
   runTicketReview,
   classifyReviewFailure,
@@ -36,15 +36,15 @@ import {
   LlmClient,
   DshAgentsClient,
   OpenAiCompatClient,
-} from './reviewer.js'
-import { fetchEvidenceContents, type EvidenceContent } from './evidence.js'
+} from '../review/reviewer.js'
+import { fetchEvidenceContents, type EvidenceContent } from '../evidence/evidence.js'
 import {
   checkVerdictConsistency,
   mergeRequestedEvidence,
-} from './consistency.js'
+} from '../review/consistency.js'
 import { buildTicketReviewOutput } from './output.js'
-import { ReviewState, clampConcurrency, clampPageSize } from './state.js'
-import { createFilePersistence } from './persistence.js'
+import { ReviewState, clampConcurrency, clampPageSize } from '../runtime/state.js'
+import { createFilePersistence } from '../runtime/persistence.js'
 import type {
   CommandEnvelope,
   LlmReviewOutput,
@@ -52,7 +52,7 @@ import type {
   ReviewMeta,
   TicketReviewInput,
   TicketReviewOutput,
-} from './types.js'
+} from '../types.js'
 
 export const DEFAULT_STATE_FILE = join(
   process.env.DSH_PROFILE_DIR || join(homedir(), '.dsh'),

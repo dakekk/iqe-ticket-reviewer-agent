@@ -14,7 +14,7 @@ import type {
   EvidenceRef,
   PlatformKey,
   TicketReviewInput,
-} from './types.js'
+} from '../types.js'
 
 export const PLATFORM_JIRA: PlatformKey = 'jira'
 export const PLATFORM_AZURE_DEVOPS: PlatformKey = 'azure_devops'

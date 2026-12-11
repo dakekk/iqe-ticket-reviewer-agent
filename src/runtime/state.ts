@@ -4,7 +4,7 @@
  * 复用 gate3 state.ts 的结构（改成 ticket-review 的术语）。
  */
 
-import type { ReviewMeta } from './types.js'
+import type { ReviewMeta } from '../types.js'
 
 export type RecordStatus = 'processing' | 'approved' | 'needs_info' | 'rejected' | 'error' | 'human_required'
 
@@ -31,7 +31,7 @@ export interface ReviewRecord {
   reason_code?: string
   review?: ReviewRecordBlock
   /** 层 1 打分系统（LLM 原生打分）。 */
-  scores?: import('./types.js').ReviewScores
+  scores?: import('../types.js').ReviewScores
   /** 评审过程元信息（agent_used / degraded / error_class 等）。 */
   review_meta?: ReviewMeta
   error?: string

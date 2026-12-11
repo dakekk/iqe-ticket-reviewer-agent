@@ -6,7 +6,7 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import type { ReviewConsumer } from './consumer.js'
+import type { ReviewConsumer } from '../core/consumer.js'
 
 export const STATE_PATH = '/ticket-review/state'
 export const CONCURRENCY_PATH = '/ticket-review/concurrency'
