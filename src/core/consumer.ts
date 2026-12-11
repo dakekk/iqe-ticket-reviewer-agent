@@ -339,6 +339,10 @@ export async function processEnvelope(
     const reviewBlock: ReviewBlock = {
       agent_output: { text: `contract validation failed: ${JSON.stringify(contractIssues)}` },
     }
+    // 逐字段提示，上游可直接按 requested_evidence 补齐。
+    const requestEvidence = contractIssues.map(
+      (i) => `contract_violation: ${i.field} — ${i.reason}`,
+    )
     const { output } = buildTicketReviewOutput({
       input,
       snapshot,
@@ -346,14 +350,8 @@ export async function processEnvelope(
       finalVerdict: 'needs_info',
       reasonCode: 'contract_error',
       review: reviewBlock,
-      requestEvidence: [
-        '补齐 agent.draft_id / agent.case_id / root_cause.summary / 至少一个 drafts 平台',
-      ],
+      requestEvidence,
     })
-    output.agent.review.requested_evidence = [
-      ...(output.agent.review.requested_evidence ?? []),
-      ...(contractIssues.length > 0 ? ['contract_violation: ' + contractIssues.map((i) => `${i.field}: ${i.reason}`).join('; ')] : []),
-    ]
     return { output, durationMs: Date.now() - start, reviewedByAgent: false, parseRetry: 0 }
   }
 

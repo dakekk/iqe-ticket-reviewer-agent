@@ -10,10 +10,12 @@
 - `src/` 按领域拆分为 `core/`、`review/`、`evidence/`、`runtime/`、`web/`；入口 `index.ts`、`main.ts` 与 `types.ts` 保留在根目录。
 - 同步更新文档、脚本与 e2e 中对旧路径的引用；e2e 的 `loop_seq` 断言改为校验输出体不含该字段（与「轮次控制归编排层」契约一致）。
 - 看板展示评审元信息与重试提示，支持中英文切换。
+- 看板 `contract_violation` 字段提示支持中英文切换；出站 `requested_evidence` 数据保持中文原文。
 - README 更新「大模型不可用」时的行为说明（`llm_unavailable` / `parse_error` 与 `review_meta`）。
 
 ### Added
 
+- 入站基础字段硬校验：`agent.root_cause` 为空、`agent.drafts` 缺失或不含 jira / azure_devops、`agent.evidence_refs` 缺失 / 空数组 / 无任何非空 `uri` 时，直接返回 `needs_info + contract_error`，不调用 LLM；`requested_evidence` 逐条给出 `contract_violation: <field> — <reason>`。
 - `llm_unavailable` reason_code 与 `agent.review_meta`（`agent_used` / `degraded` / `error_class` / `backend` / `model` / `latency_ms`）：区分 LLM 运维故障与业务性证据不足；失败时跳过基线表，避免被 `root_cause_unverified` 覆盖。
 - `AGENTS.md`：工程约定与目录规范。
 - `README.en.md`：英文入口。

@@ -23,6 +23,10 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+function isRefWithUri(ref: unknown): boolean {
+  return isPlainObject(ref) && typeof ref.uri === 'string' && ref.uri.trim().length > 0
+}
+
 /** null / 空串 / 纯空白 / 空数组 / 占位 mock-* / NA 类占位 都视为缺失。 */
 export function isMissing(value: unknown): boolean {
   if (value === undefined || value === null) return true
@@ -141,9 +145,30 @@ export function validateContract(input: TicketReviewInput | undefined): Contract
     return issues
   }
 
-  // drafts / root_cause 等业务字段不做硬卡：
-  // 接入 orchestrator 时 gate3 input 会是扁平 ticketing 形状（无 jira/azure_devops 草稿），
-  // 接入其他上游时字段也可能不全；这些字段缺失交给 LLM 做 needs_info 判定，不触发 contract_error。
+  // 基础字段硬校验：缺了就没有可评审内容，直接 needs_info(contract_error)，
+  // 不消耗 LLM。提示逐字段返回给上游补齐。
+  // root_cause 只要求是含至少一个 key 的对象；空字典 {} 视为缺失。
+  const rootCause = agent.root_cause
+  if (!isPlainObject(rootCause) || Object.keys(rootCause).length === 0) {
+    issues.push({ field: 'agent.root_cause', reason: '缺失或为空对象' })
+  }
+
+  const drafts = agent.drafts
+  if (!isPlainObject(drafts) || Object.keys(drafts).length === 0) {
+    issues.push({ field: 'agent.drafts', reason: '缺失或为空' })
+  } else if (detectPlatforms(drafts as AgentDrafts).length === 0) {
+    issues.push({ field: 'agent.drafts', reason: '没有可识别的 jira / azure_devops 草稿' })
+  }
+
+  const refs = agent.evidence_refs
+  if (!Array.isArray(refs)) {
+    issues.push({ field: 'agent.evidence_refs', reason: '缺失或不是数组' })
+  } else if (refs.length === 0) {
+    issues.push({ field: 'agent.evidence_refs', reason: '为空数组' })
+  } else if (!refs.some(isRefWithUri)) {
+    issues.push({ field: 'agent.evidence_refs', reason: '没有任何条目带非空 uri' })
+  }
+
   return issues
 }
 

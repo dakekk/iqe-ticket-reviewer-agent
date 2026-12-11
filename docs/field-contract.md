@@ -78,13 +78,15 @@
 | 消息体 | 是 JSON 对象 | `nack(requeue=false)` → `ci.dlx`，不产结果 |
 | `agent` | 是对象 | `nack(requeue=false)` → `ci.dlx`，不产结果 |
 
-管道内 `validateContract` 还会再校验 `input` 与 `input.agent` 为对象（正常 MQ 路径下前者已挡掉），失败产 `needs_info + contract_error`。
+管道内 `validateContract` 还会校验 `input` 与 `input.agent` 为对象，并要求三项基础字段齐全：`agent.root_cause` 非空、`agent.drafts` 含可识别的 jira / azure_devops 草稿、`agent.evidence_refs` 为非空数组且至少一条带非空 `uri`。失败产 `needs_info + contract_error`，不调用 LLM。
 
-### 3.2 评审必需（不触发 contract_error，但决定判定档位）
+### 3.2 评审必需（缺失 → `needs_info + contract_error`，不进 LLM）
 
-| 字段 | 类型 | Owner | 评审影响 |
+| 字段 | 类型 | Owner | 校验 / 评审影响 |
 |-|-|-|-|
-| `agent.evidence_refs` | array of objects | 编排层 | 证据**唯一来源**。为空或全部不可解析 → 根因最多 `unverified` → `needs_info` |
+| `agent.root_cause` | object | ticket_agent | 缺失 / null / 非对象 / 空对象 `{}` → `contract_error`（非空对象即通过，不校验具体子字段） |
+| `agent.drafts` | object | ticket_agent | 缺失、为空或不含 `jira` / `azure_devops` → `contract_error` |
+| `agent.evidence_refs` | array of objects | 编排层 | 缺失 / 空数组 / 无任何非空 `uri` → `contract_error`；有 `uri` 后不可解析才降为根因 `unverified` |
 | `drafts.jira.Priority` | string | ticket_agent | 缺失 → `priority=unknown` → `needs_info`（策略可配） |
 | `drafts.azure_devops.fields["Microsoft.VSTS.Common.Priority"]` | string | ticket_agent | 同上，两平台需一致 |
 | `agent.root_cause.ownership` | object | ticket_agent | 整体缺失 → `assignee=unknown`；`triage_assignment` 与 `component` 不同域 → `assignee=mismatch` → `reject` |
@@ -362,7 +364,7 @@ Reviewer 在 `verdict=needs_info` 时**必须**给出非空 `review.requested_ev
 | `root_cause_unverified` | 补可解析的 `original_case_log`（当前仅本地路径或不可访问链接） | 编排层 |
 | `priority_missing` | 补 Jira `Priority` 与 Azure `Microsoft.VSTS.Common.Priority`（两平台一致） | ticket_agent |
 | `assignee_missing` | 补 `assignee` / `System.AssignedTo` 并确认归属 | ticket_agent |
-| `contract_error` | 补 `agent` 业务字段（当前实现会附固定提示 + `contract_violation` 明细） | ticket_agent |
+| `contract_error` | 按 `requested_evidence` 逐条 `contract_violation: <field> — <reason>` 补齐 | ticket_agent |
 | `llm_unavailable` | 评审服务暂不可用，请稍后重试（无需补材料） | 编排层 / 运维 |
 | `parse_error` | 评审模型输出异常，请稍后重试（无需补材料） | 编排层 / 运维 |
 

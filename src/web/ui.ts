@@ -194,6 +194,14 @@ const I18N = {
     reviewMeta: 'Review meta',
     reqServiceUnavailable: 'Review service temporarily unavailable, please retry later (no ticket material needed).',
     reqParseError: 'Review model output abnormal, please retry later (no ticket material needed).',
+    contractViolation: 'Contract violation',
+    cfRootCause: 'root cause', cfDrafts: 'drafts', cfEvidenceRefs: 'evidence refs',
+    cfMissingOrEmpty: 'missing or empty',
+    cfNoPlatformDraft: 'no recognizable jira / azure_devops draft',
+    cfMissingOrNotArray: 'missing or not an array',
+    cfEmptyArray: 'empty array',
+    cfNoUri: 'no entry with a non-empty uri',
+    cfMissing: 'missing',
     rawLlm: 'Raw LLM output (agent_text_preview)', close: 'Close',
     metaPlatform: 'Platform', metaEvidence: 'Evidence', metaDuration: 'Duration',
   },
@@ -214,6 +222,14 @@ const I18N = {
     reviewMeta: '评审元信息',
     reqServiceUnavailable: '评审服务暂不可用，请稍后重试（无需补充工单材料）',
     reqParseError: '评审模型输出异常，请稍后重试（无需补充工单材料）',
+    contractViolation: '契约校验失败',
+    cfRootCause: '根因', cfDrafts: '草稿', cfEvidenceRefs: '证据引用',
+    cfMissingOrEmpty: '缺失或为空',
+    cfNoPlatformDraft: '没有可识别的 jira / azure_devops 草稿',
+    cfMissingOrNotArray: '缺失或不是数组',
+    cfEmptyArray: '为空数组',
+    cfNoUri: '没有任何条目带非空 uri',
+    cfMissing: '缺失',
     rawLlm: '原始 LLM 输出（agent_text_preview）', close: '收起',
     metaPlatform: '平台', metaEvidence: '证据', metaDuration: '耗时',
   },
@@ -226,6 +242,29 @@ try {
 
 function t(key) {
   return (I18N[lang] && I18N[lang][key] != null) ? I18N[lang][key] : key;
+}
+
+// 出站 requested_evidence 里的 contract_violation 是中文数据；看板按 field + reason 映射本地化，
+// 未知文案原样保留。
+function localizeContractViolation(item) {
+  const m = /^contract_violation:\\s*(.+?)\\s+—\\s+(.+)$/.exec(item);
+  if (!m) return item;
+  const fieldKey = {
+    'agent.root_cause': 'cfRootCause',
+    'agent.drafts': 'cfDrafts',
+    'agent.evidence_refs': 'cfEvidenceRefs',
+  }[m[1]];
+  const reasonKey = {
+    '缺失或为空': 'cfMissingOrEmpty',
+    '缺失或为空对象': 'cfMissingOrEmpty',
+    '没有可识别的 jira / azure_devops 草稿': 'cfNoPlatformDraft',
+    '缺失或不是数组': 'cfMissingOrNotArray',
+    '为空数组': 'cfEmptyArray',
+    '没有任何条目带非空 uri': 'cfNoUri',
+    'missing': 'cfMissing',
+  }[m[2]];
+  if (!fieldKey && !reasonKey) return item;
+  return t('contractViolation') + ': ' + (fieldKey ? t(fieldKey) : m[1]) + ' — ' + (reasonKey ? t(reasonKey) : m[2]);
 }
 
 function applyLang() {
@@ -445,7 +484,9 @@ function buildDetailHtml(rec) {
       : rec.reason_code === 'llm_unavailable' ? 'reqServiceUnavailable' : null;
     const evItems = retryKey
       ? review.requested_evidence.map((e, i) => (i === 0 ? t(retryKey) : e))
-      : review.requested_evidence;
+      : rec.reason_code === 'contract_error'
+        ? review.requested_evidence.map(localizeContractViolation)
+        : review.requested_evidence;
     html += '<div class="d-request">';
     html += '<div class="d-request-title">' + t('requestedEvidence') + '</div>';
     html += '<ol>';

@@ -4,7 +4,7 @@
 flowchart TD
     A[入站 — 唯一形状<br/>纯 JSON body<br/>{ orchestrator, agent }] --> B{消息层校验<br/>JSON 对象 且 .agent 是对象?}
     B -- 否 --> R0[nack requeue=false<br/>进 ci.dlx · 不产 result]
-    B -- 是 --> C{管道内 L1 validateContract<br/>input / input.agent 是对象?}
+    B -- 是 --> C{管道内 L1 validateContract<br/>agent 基础字段齐全?}
     C -- 否 --> R1[needs_info + contract_error<br/>不进 LLM]
     C -- 通过 --> S[freezeDeclaredSnapshot<br/>Priority/assignee/evidence_refs 读入即冻结]
     S --> E{证据预取开关<br/>evidenceFetch.enabled?}
@@ -41,7 +41,7 @@ flowchart TD
                       消息层校验（JSON 对象 + .agent 是对象）
                         /                      \
                    否（进 ci.dlx）           是
-                   nack requeue=false      L1 validateContract（input / input.agent 是对象）
+                   nack requeue=false      L1 validateContract（agent 基础字段齐全）
                    （不产 result）           /                    \
                                        否（contract_error）      通过
                                        needs_info+contract_error  冻结声明值快照
@@ -82,9 +82,15 @@ flowchart TD
 
 Reviewer 只接受纯 `{orchestrator, agent}` 对象（无外层信封）。`handleDelivery` 先做消息层校验：JSON 解析失败 / 不是对象 / 缺 `.agent` → `nack(requeue=false)` 进 `ci.dlx`，不产 result。**不解析 `payload.input` 之类的编排层 v2 信封**。
 
-### L1 契约门（已放宽）
+### L1 契约门
 
-`validateContract` 只校验 `input` 与 `input.agent` 是对象。`drafts` / `root_cause` / `evidence_refs` / `case_id` 等字段缺失一律放行，交给 LLM 判 `needs_info`。字段级缺失不再触发 `contract_error`；`contract_error` 还来自回填声明值漂移的自动纠正。
+`validateContract` 要求 `input` / `input.agent` 是对象，并硬校验三项基础字段：
+
+- `agent.root_cause` 是含至少一个 key 的对象（`{}` 视为缺失）；
+- `agent.drafts` 至少含一个可识别的 `jira` / `azure_devops` 草稿；
+- `agent.evidence_refs` 为非空数组，且至少一条带非空 `uri`。
+
+不满足 → 不调 LLM，直接 `needs_info + contract_error`，`requested_evidence` 逐条列出 `contract_violation: <field> — <reason>`。`contract_error` 还来自回填声明值漂移的自动纠正。
 
 ### LLM 超时与重试
 

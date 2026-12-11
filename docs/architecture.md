@@ -165,11 +165,11 @@ q.orch.reviewer.gate3
 分两层：
 
 1. **消息层**（`handleDelivery`）：消息体是 JSON 对象且 `.agent` 是对象；否则进 DLQ。
-2. **管道内 L1**（`validateContract`，`src/core/ingest.ts`）：仅校验 `input` 是对象、`input.agent` 是对象。不校验 `drafts` / `root_cause` / 追溯标识等业务字段——字段缺失交给 LLM 判 `needs_info`。
+2. **管道内 L1**（`validateContract`，`src/core/ingest.ts`）：除校验 `input` / `input.agent` 为对象外，还要求 `agent.root_cause` 是含至少一个 key 的对象（`{}` 视为缺失）、`agent.drafts` 含可识别的 jira / azure_devops 草稿、`agent.evidence_refs` 为非空数组且至少一条带非空 `uri`。不满足 → 不调 LLM。
 
-`validateContract` 失败（正常 MQ 路径下已被消息层拦掉）→ 不调 LLM，直接产 `needs_info + contract_error`：`review.agent_output.text` 写违规明细，`review.requested_evidence` 追加固定提示与 `contract_violation: <field: reason; …>`。
+`validateContract` 失败（正常 MQ 路径下已被消息层拦掉）→ 不调 LLM，直接产 `needs_info + contract_error`：`review.agent_output.text` 写违规明细，`review.requested_evidence` 逐条写 `contract_violation: <field> — <reason>`，上游可按字段补齐。
 
-"缺失"定义（`isMissing`，用于归一化与占位识别，**不用于 L1 门禁**）：`null / 空串 / 纯空白 / 空数组 / mock-* 前缀 / todo / xxx / .... / NA / N/A / null / none / - / —`。
+"缺失"定义（`isMissing`，用于归一化与占位识别，**不用于 L1 门禁**；L1 对 `root_cause` 只判空对象）：`null / 空串 / 纯空白 / 空数组 / mock-* 前缀 / todo / xxx / .... / NA / N/A / null / none / - / —`。
 
 ## 5. 处理流水线
 
@@ -435,7 +435,7 @@ dsh --profile gate3-8b --no-open     # web 端口 3080
 
 - approve：P2 + 2 条证据 → `approve / ok`，三维度双平台完整 findings。
 - reject：ownership 矛盾 + P1 → `reject / contradicted`。
-- needs_info：evidence_refs 空 或 Priority 缺失 → `needs_info` + 非空 requested_evidence。
+- needs_info：证据不可解析 / Priority 缺失 / 字段缺失 → `needs_info` + 非空 requested_evidence；`root_cause` / `drafts` / `evidence_refs` 整体缺失则更早被 L1 拦成 `contract_error`。
 - 证据预取：本地 HTTP server 拉到真实内容 / DNS 失败→fetch_error / 非 http→unsupported_scheme / 拒连→fetch_error / 空 refs→[]。
 
 ## 16. 后续规划

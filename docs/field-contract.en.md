@@ -78,13 +78,15 @@ Business traceability identifiers `task_id` / `draft_id` in the `agent` body are
 | Message body | Is a JSON object | `nack(requeue=false)` → `ci.dlx`, no result |
 | `agent` | Is an object | `nack(requeue=false)` → `ci.dlx`, no result |
 
-Inside the pipeline, `validateContract` additionally checks that `input` and `input.agent` are objects (the message layer already gates this on the normal MQ path); failure yields `needs_info + contract_error`.
+Inside the pipeline, `validateContract` also checks that `input` and `input.agent` are objects and requires three basic fields: a non-empty `agent.root_cause`, `agent.drafts` with a recognizable jira / azure_devops draft, and a non-empty `agent.evidence_refs` array with at least one non-empty `uri`. Failure yields `needs_info + contract_error` without calling the LLM.
 
-### 3.2 Required for review (no contract_error, but they determine the verdict tier)
+### 3.2 Required for review (missing → `needs_info + contract_error`, no LLM call)
 
-| Field | Type | Owner | Review impact |
+| Field | Type | Owner | Validation / review impact |
 |-|-|-|-|
-| `agent.evidence_refs` | array of objects | Orchestration layer | The **only evidence source**. Empty or entirely unresolvable → root cause at most `unverified` → `needs_info` |
+| `agent.root_cause` | object | ticket_agent | Missing / null / non-object / empty object `{}` → `contract_error` (any non-empty object passes; sub-fields are not validated) |
+| `agent.drafts` | object | ticket_agent | Missing, empty, or without `jira` / `azure_devops` → `contract_error` |
+| `agent.evidence_refs` | array of objects | Orchestration layer | Missing / empty / no non-empty `uri` → `contract_error`; only after a `uri` exists does an unresolvable ref degrade root cause to `unverified` |
 | `drafts.jira.Priority` | string | ticket_agent | Missing → `priority=unknown` → `needs_info` (policy-configurable) |
 | `drafts.azure_devops.fields["Microsoft.VSTS.Common.Priority"]` | string | ticket_agent | Same as above; both platforms must agree |
 | `agent.root_cause.ownership` | object | ticket_agent | Wholly missing → `assignee=unknown`; `triage_assignment` in a different domain than `component` → `assignee=mismatch` → `reject` |
@@ -361,7 +363,7 @@ On `verdict=needs_info` the Reviewer **must** provide a non-empty `review.reques
 | `root_cause_unverified` | Add a resolvable `original_case_log` (currently only local paths or inaccessible links) | Orchestration layer |
 | `priority_missing` | Fill Jira `Priority` and Azure `Microsoft.VSTS.Common.Priority` (both platforms consistent) | ticket_agent |
 | `assignee_missing` | Fill `assignee` / `System.AssignedTo` and confirm ownership | ticket_agent |
-| `contract_error` | Fill the `agent` business fields (current code appends a fixed hint + `contract_violation` details) | ticket_agent |
+| `contract_error` | Fill fields per the `contract_violation: <field> — <reason>` entries in `requested_evidence` | ticket_agent |
 | `llm_unavailable` | Review service temporarily unavailable, retry later (no material needed) | Orchestration layer / ops |
 | `parse_error` | Review model output abnormal, retry later (no material needed) | Orchestration layer / ops |
 
