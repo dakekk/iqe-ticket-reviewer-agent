@@ -3,7 +3,7 @@
  * 提供健康探针 + 状态面板 + JSON API。
  *
  * 路由：
- *   GET  /               → 单文件面板 HTML（src/ui.ts 的 DASHBOARD_HTML）
+ *   GET  /               → 单文件面板 HTML（src/web/ui.ts 的 DASHBOARD_HTML）
  *   GET  /healthz        → 活探针
  *   GET  /readyz         → 就绪探针
  *   GET  /api/status     → ReviewSnapshot（完整面板数据）
@@ -13,7 +13,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { URL } from 'node:url'
 import { DASHBOARD_HTML } from './ui.js'
-import type { ReviewConsumer } from './consumer.js'
+import type { ReviewConsumer } from '../core/consumer.js'
 
 const JSON_HEADERS = {
   'content-type': 'application/json; charset=utf-8',

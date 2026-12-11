@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 往 ticket-reviewer 的 RabbitMQ exchange 投递一条 examplejson/input.json。
+ * 往 ticket-reviewer 的 RabbitMQ exchange 投递一条 examples/protocol/v1/input.json。
  *
  * Usage:
  *   node send-command.mjs                      # 直接发 input.json
@@ -23,13 +23,13 @@ const EXCHANGE = process.env.EXCHANGE || 'ci.cmd';
 const ROUTING_KEY = process.env.ROUTING_KEY || 'ci.cmd.reviewer.gate3';
 const RESULT_ROUTING_KEY = 'ci.result.reviewer.gate3';
 
-// examplejson/input.json 可能还没复制，兜底用 generator
-const inputPath = resolve(ROOT, 'examplejson/input.json');
+// examples/protocol/v1/input.json 可能还没复制，兜底用 generator
+const inputPath = resolve(ROOT, 'examples/protocol/v1/input.json');
 const inputFileExists = readFileSync(inputPath, 'utf8').length > 10;
 
 function buildInput() {
   if (inputFileExists && REASON === null) {
-    console.log('📄 使用 examplejson/input.json');
+    console.log('📄 使用 examples/protocol/v1/input.json');
     return JSON.parse(readFileSync(inputPath, 'utf8'));
   }
 

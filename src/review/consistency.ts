@@ -19,7 +19,7 @@ import type {
   PlatformKey,
   ReasonCode,
   Verdict,
-} from './types.js'
+} from '../types.js'
 
 export interface ConsistencyResult {
   /** 最终采纳的 verdict（可能与模型输出不同）。 */

@@ -1,4 +1,4 @@
-# Ticket Review Agent 插件配置层（技能默认值见 src/consumer.ts 的 DEFAULT_CONFIG）
+# Ticket Review Agent 插件配置层（技能默认值见 src/core/consumer.ts 的 DEFAULT_CONFIG）
 - insert:
     - id: ticket-reviewer
       name: dsh-plugin-ticket-reviewer

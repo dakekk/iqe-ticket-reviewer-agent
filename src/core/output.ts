@@ -9,7 +9,7 @@
  */
 
 import { randomBytes } from 'node:crypto'
-import { clampPageSize } from './state.js'
+import { clampPageSize } from '../runtime/state.js'
 import { verifyBackfill } from './ingest.js'
 import type {
   AgentPayload,
@@ -27,8 +27,8 @@ import type {
   TicketReviewInput,
   TicketReviewOutput,
   Verdict,
-} from './types.js'
-import { buildPromptBundle } from './prompt.js'
+} from '../types.js'
+import { buildPromptBundle } from '../review/prompt.js'
 
 const ENCODING = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 

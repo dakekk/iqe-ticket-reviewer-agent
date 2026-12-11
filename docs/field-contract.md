@@ -2,7 +2,7 @@
 
 版本：v1 · 与当前代码一致（rubric v2.5 · 单轮评审架构）
 
-依据：[DESIGN.md](./DESIGN.md)
+依据：[architecture.md](./architecture.md)
 
 受众：编排层集成方、上游 ticket_agent、下游工单消费方、Reviewer（Group B）维护者
 

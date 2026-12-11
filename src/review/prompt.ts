@@ -15,9 +15,9 @@ import type {
   PreviousRound,
   RootCause,
   TicketReviewInput,
-} from './types.js'
-import type { EvidenceContent } from './evidence.js'
-import { detectPlatforms, normalizeDrafts, type NormalizedDrafts } from './ingest.js'
+} from '../types.js'
+import type { EvidenceContent } from '../evidence/evidence.js'
+import { detectPlatforms, normalizeDrafts, type NormalizedDrafts } from '../core/ingest.js'
 
 export const PROMPT_VERSION = 'v1'
 export const RUBRIC_VERSION = 'v2.5'
