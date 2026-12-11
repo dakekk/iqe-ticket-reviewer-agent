@@ -191,6 +191,9 @@ const I18N = {
     dimRootCause: 'Root cause', dimPriority: 'Priority', dimAssignee: 'Assignee', dimOwnership: 'Ownership',
     totalScore: 'Total', scoreReasons: 'Show scoring rationale',
     requestedEvidence: 'needs_info · Requested evidence', evidenceRefs: 'Evidence Refs',
+    reviewMeta: 'Review meta',
+    reqServiceUnavailable: 'Review service temporarily unavailable, please retry later (no ticket material needed).',
+    reqParseError: 'Review model output abnormal, please retry later (no ticket material needed).',
     rawLlm: 'Raw LLM output (agent_text_preview)', close: 'Close',
     metaPlatform: 'Platform', metaEvidence: 'Evidence', metaDuration: 'Duration',
   },
@@ -208,6 +211,9 @@ const I18N = {
     dimRootCause: '根因', dimPriority: '优先级', dimAssignee: '责任人', dimOwnership: '归属',
     totalScore: '总分', scoreReasons: '展开各维度打分理由',
     requestedEvidence: 'needs_info · 需补充的证据', evidenceRefs: 'Evidence Refs',
+    reviewMeta: '评审元信息',
+    reqServiceUnavailable: '评审服务暂不可用，请稍后重试（无需补充工单材料）',
+    reqParseError: '评审模型输出异常，请稍后重试（无需补充工单材料）',
     rawLlm: '原始 LLM 输出（agent_text_preview）', close: '收起',
     metaPlatform: '平台', metaEvidence: '证据', metaDuration: '耗时',
   },
@@ -417,7 +423,7 @@ function buildDetailHtml(rec) {
   // === 评审元信息（agent_used / degraded / error_class / 模型 / 耗时） ===
   if (rec.review_meta) {
     const m = rec.review_meta;
-    html += '<div class="d-block"><div class="d-block-title">Review meta</div>';
+    html += '<div class="d-block"><div class="d-block-title">' + t('reviewMeta') + '</div>';
     html += '<div style="font-size:12px;color:#555">'
       + 'agent_used=' + (m.agent_used ? 'yes' : 'no')
       + ' · degraded=' + (m.degraded ? 'yes' : 'no')
@@ -433,10 +439,16 @@ function buildDetailHtml(rec) {
 
   // requested_evidence（needs_info 时的补充请求，放在最前）
   if (Array.isArray(review.requested_evidence) && review.requested_evidence.length > 0) {
+    // 评审服务/解析失败时的固定文案由 reason_code 驱动本地化；真实证据请求保持原文
+    const retryKey = rec.reason_code === 'parse_error' ? 'reqParseError'
+      : rec.reason_code === 'llm_unavailable' ? 'reqServiceUnavailable' : null;
+    const evItems = retryKey
+      ? review.requested_evidence.map((e, i) => (i === 0 ? t(retryKey) : e))
+      : review.requested_evidence;
     html += '<div class="d-request">';
     html += '<div class="d-request-title">' + t('requestedEvidence') + '</div>';
     html += '<ol>';
-    review.requested_evidence.forEach((e) => { html += '<li>' + e + '</li>'; });
+    evItems.forEach((e) => { html += '<li>' + e + '</li>'; });
     html += '</ol></div>';
   }
 
