@@ -225,7 +225,11 @@ export class ReviewTimeoutError extends Error {
 }
 
 export class ParseError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    /** 已完成的解析尝试次数（含首次）。 */
+    readonly attempts: number,
+  ) {
     super(message)
     this.name = 'ParseError'
   }
@@ -236,6 +240,8 @@ export interface ReviewFailure {
   reasonCode: Extract<ReasonCode, 'llm_unavailable' | 'parse_error'>
   errorClass: ReviewErrorClass
   message: string
+  /** parse_error 时的解析尝试次数，供看板/排障展示。 */
+  attempts?: number
 }
 
 const NETWORK_ERROR_HINTS =
@@ -245,6 +251,9 @@ const NETWORK_ERROR_HINTS =
 const LLM_RETRY_MAX_ATTEMPTS = 2
 /** 退避基数：1s、2s。 */
 const LLM_RETRY_BASE_DELAY_MS = 1000
+/** 解析失败后第二次请求追加的修复指令：避免原样重发同一 prompt。 */
+const REPAIR_INSTRUCTION =
+  '\n\n---\n上一次输出无法解析为 JSON。请只输出一个最小 JSON 对象：不要解释，不要代码块以外的文字；必须包含 verdict，以及每个平台的 root_cause / priority / assignee findings。'
 
 /** 429 / 5xx 与网络错误可重试；4xx、超时、解析错误不重试。 */
 export function isRetryableReviewError(err: unknown): boolean {
@@ -300,7 +309,7 @@ export function classifyReviewFailure(err: unknown): ReviewFailure {
     return { reasonCode: 'llm_unavailable', errorClass: 'timeout', message }
   }
   if (err instanceof ParseError) {
-    return { reasonCode: 'parse_error', errorClass: 'parse', message }
+    return { reasonCode: 'parse_error', errorClass: 'parse', message, attempts: err.attempts }
   }
   if (/llm client unavailable/i.test(message)) {
     return { reasonCode: 'llm_unavailable', errorClass: 'no_client', message }
@@ -693,7 +702,18 @@ export async function runTicketReview(options: RunReviewOptions): Promise<RunRev
     let lastObj: Record<string, unknown> | undefined
 
     for (let attempt = 0; attempt <= maxParseRetries; attempt += 1) {
-      const text = await askWithRetry(session, fullPrompt, deadline, logger)
+      // 预算已耗尽时重试只会被归类成 timeout，直接按解析失败上报，避免排障方向错误。
+      if (attempt > 0 && Date.now() >= deadline) {
+        throw new ParseError(
+          `${lastParseError ?? 'parse failure'}; parse retry skipped: time budget exhausted after ${attempt} attempt(s)`,
+          attempt,
+        )
+      }
+      const attemptPrompt =
+        attempt === 0
+          ? fullPrompt
+          : `${fullPrompt}${REPAIR_INSTRUCTION}（上次解析错误：${lastParseError ?? 'unknown'}）`
+      const text = await askWithRetry(session, attemptPrompt, deadline, logger)
       lastText = text
       const canRetry = attempt < maxParseRetries
       if (!text) {
@@ -717,7 +737,10 @@ export async function runTicketReview(options: RunReviewOptions): Promise<RunRev
     }
 
     if (!lastObj) {
-      throw new ParseError(lastParseError ?? 'unknown parse failure after retries')
+      throw new ParseError(
+        `${lastParseError ?? 'unknown parse failure'} after ${maxParseRetries + 1} attempt(s)`,
+        maxParseRetries + 1,
+      )
     }
 
     // 用完整校验器
@@ -753,12 +776,15 @@ export async function runTicketReview(options: RunReviewOptions): Promise<RunRev
   } catch (err) {
     if (err instanceof ReviewTimeoutError) {
       logger.error('ticket-review timed out after %dms', config.timeoutMs)
-      session?.cancel()
-      throw err
     }
     throw err
   } finally {
     if (session) {
+      try {
+        session.cancel()
+      } catch (err) {
+        logger.warn('ticket-review: llm session cancel failed: %s', errorText(err))
+      }
       await session.dispose().catch((err: unknown) => {
         logger.warn('ticket-review: llm session dispose failed: %s', errorText(err))
       })

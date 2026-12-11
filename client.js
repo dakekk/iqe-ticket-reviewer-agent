@@ -180,7 +180,7 @@ window.__ModuleLoader__.load({
 		}
 
 		/** 三维度 × 双平台 的展开详情块。 */
-		function reviewDetail(key, review, meta) {
+		function reviewDetail(key, review, meta, parseRetry) {
 			if (!review) return null;
 			const blocks = [];
 
@@ -238,7 +238,8 @@ window.__ModuleLoader__.load({
 								` review_meta: agent_used=${meta.agent_used ? 'yes' : 'no'} · degraded=${meta.degraded ? 'yes' : 'no'}`
 									+ (meta.error_class ? ` · error=${meta.error_class}` : '')
 									+ (meta.model ? ` · model=${meta.model}` : '')
-									+ (meta.latency_ms != null ? ` · ${meta.latency_ms}ms` : ''),
+									+ (meta.latency_ms != null ? ` · ${meta.latency_ms}ms` : '')
+									+ (parseRetry != null ? ` · parse_retry=${parseRetry}` : ''),
 							)
 						: null,
 					review.requested_evidence && review.requested_evidence.length > 0
@@ -462,7 +463,7 @@ window.__ModuleLoader__.load({
 										];
 										if (open) {
 											rows.push(
-												h('tr', { key: `${key}-detail`, className: 'tr-detail-row' }, h('td', { colSpan: 10, className: 'tr-detail' }, reviewDetail(key, record.review, record.review_meta))),
+												h('tr', { key: `${key}-detail`, className: 'tr-detail-row' }, h('td', { colSpan: 10, className: 'tr-detail' }, reviewDetail(key, record.review, record.review_meta, record.parse_retry))),
 											);
 										}
 										return rows;

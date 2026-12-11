@@ -259,7 +259,9 @@ q.orch.reviewer.gate3
   - `OpenAiCompatClient`：`POST {baseUrl}/chat/completions`，`{model, messages:[user]}`。
 - 超时（`review.timeoutMs`，默认 900000ms）是**所有尝试共享的总预算**：每次 `ask` 只拿剩余时间，耗尽抛 `ReviewTimeoutError`。
 - **瞬时错误重试 2 次**：仅 429 / 5xx / 网络错误（`isRetryableReviewError`），退避 1s、2s；4xx（如上下文超长 400）、超时、解析错误不重试，直接失败。
-- **解析重试 1 次**：仅当模型无输出或抠不出 JSON 对象时重试，实际重试次数记入结果；仍失败 → `ParseError`。
+- **解析重试 1 次**：仅当模型无输出或抠不出 JSON 对象时重试，第二次请求追加修复指令（要求只输出最小 JSON），不再原样重发；实际重试次数记入结果 `parseRetry` 与状态记录 `parse_retry`（内部观测，不进出站契约）。仍失败 → `ParseError`，其 `attempts` 记录已完成的解析尝试次数。
+- 解析重试前若总预算已耗尽，直接抛 `ParseError`（而非等 `ask` 超时），避免被误归为 `timeout`。
+- 会话在成功/失败/超时路径都会在 `finally` 中先 `cancel()` 再 `dispose()`，避免后台 agent 空转。
 - **失败归类**（`classifyReviewFailure`）：区分运维故障与模型输出问题，并写入 `output.agent.review_meta`：
 
   | 异常 | reason_code | error_class |

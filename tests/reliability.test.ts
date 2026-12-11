@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   isRetryableReviewError,
+  ParseError,
   runTicketReview,
   type LlmClient,
   type LlmSession,
@@ -50,21 +51,31 @@ const VALID_REPLY = JSON.stringify({
 
 type AskImpl = (attempt: number, promptText: string, timeoutMs: number) => Promise<string>
 
-function fakeClient(askImpl: AskImpl): { client: LlmClient; calls: () => number } {
+function fakeClient(askImpl: AskImpl): {
+  client: LlmClient
+  calls: () => number
+  prompts: string[]
+  cancelCalls: () => number
+} {
   let calls = 0
+  let cancelCalls = 0
+  const prompts: string[] = []
   const session: LlmSession = {
     ask: async (promptText, timeoutMs) => {
       calls += 1
+      prompts.push(promptText)
       return askImpl(calls, promptText, timeoutMs)
     },
-    cancel: () => {},
+    cancel: () => {
+      cancelCalls += 1
+    },
     dispose: async () => {},
   }
   const client: LlmClient = {
     kind: 'openai',
     createSession: async () => session,
   }
-  return { client, calls: () => calls }
+  return { client, calls: () => calls, prompts, cancelCalls: () => cancelCalls }
 }
 
 const servers: Server[] = []
@@ -127,8 +138,8 @@ describe('runTicketReview retry behavior', () => {
     15000,
   )
 
-  it('fails fast on 400 without retrying', async () => {
-    const { client, calls } = fakeClient(async () => {
+  it('fails fast on 400 without retrying, and cancels the session', async () => {
+    const { client, calls, cancelCalls } = fakeClient(async () => {
       throw new Error('openai-compat http 400: context length exceeded')
     })
     const started = Date.now()
@@ -136,24 +147,29 @@ describe('runTicketReview retry behavior', () => {
       /http 400/,
     )
     expect(calls()).toBe(1)
+    expect(cancelCalls()).toBe(1)
     expect(Date.now() - started).toBeLessThan(500)
   })
 
-  it('retries once when first output is not parseable JSON', async () => {
-    const { client, calls } = fakeClient(async (attempt) =>
+  it('retries once with a repair instruction when output is not parseable JSON', async () => {
+    const { client, calls, prompts } = fakeClient(async (attempt) =>
       attempt === 1 ? '抱歉，我无法给出结论。' : VALID_REPLY,
     )
     const result = await runTicketReview({ llm: client, prompt, config, logger })
     expect(calls()).toBe(2)
     expect(result.parseRetry).toBe(1)
     expect(result.llmOutput.verdict).toBe('approve')
+    expect(prompts[0]).not.toContain('上一次输出无法解析')
+    expect(prompts[1]).toContain('上一次输出无法解析')
+    expect(prompts[1]).toContain('failed to extract JSON object')
   })
 
-  it('throws ParseError when both attempts are unparseable', async () => {
+  it('throws ParseError with attempt count when both attempts are unparseable', async () => {
     const { client, calls } = fakeClient(async () => 'still not json')
-    await expect(runTicketReview({ llm: client, prompt, config, logger })).rejects.toThrow(
-      /failed to extract JSON/,
-    )
+    const err = await runTicketReview({ llm: client, prompt, config, logger }).catch((e) => e)
+    expect(err).toBeInstanceOf(ParseError)
+    expect((err as ParseError).attempts).toBe(2)
+    expect((err as ParseError).message).toContain('after 2 attempt(s)')
     expect(calls()).toBe(2)
   })
 })

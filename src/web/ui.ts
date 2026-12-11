@@ -431,6 +431,7 @@ function buildDetailHtml(rec) {
       + (m.backend ? ' · backend=' + m.backend : '')
       + (m.model ? ' · model=' + m.model : '')
       + (m.latency_ms != null ? ' · ' + m.latency_ms + 'ms' : '')
+      + (rec.parse_retry != null ? ' · parse_retry=' + rec.parse_retry : '')
       + '</div></div>';
   }
 

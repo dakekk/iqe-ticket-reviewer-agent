@@ -311,6 +311,8 @@ export interface ProcessResult {
   output: TicketReviewOutput
   durationMs: number
   reviewedByAgent: boolean
+  /** 解析修复重试次数（0 表示未重试）；仅进状态记录，不进出站契约。 */
+  parseRetry: number
 }
 
 /**
@@ -352,7 +354,7 @@ export async function processEnvelope(
       ...(output.agent.review.requested_evidence ?? []),
       ...(contractIssues.length > 0 ? ['contract_violation: ' + contractIssues.map((i) => `${i.field}: ${i.reason}`).join('; ')] : []),
     ]
-    return { output, durationMs: Date.now() - start, reviewedByAgent: false }
+    return { output, durationMs: Date.now() - start, reviewedByAgent: false, parseRetry: 0 }
   }
 
   // ─── ② normalize + 冻结声明值 ───
@@ -443,7 +445,12 @@ export async function processEnvelope(
       reviewMeta,
     })
 
-    return { output, durationMs: Date.now() - start, reviewedByAgent: true }
+    return {
+      output,
+      durationMs: Date.now() - start,
+      reviewedByAgent: true,
+      parseRetry: result.parseRetry,
+    }
   } catch (err) {
     // 运维故障（LLM 不可用 / 输出无法解析）：直接 fail-closed 为 needs_info。
     // 不进入基线表——否则 reason_code 会被 root_cause_unverified 覆盖，
@@ -501,7 +508,13 @@ export async function processEnvelope(
       },
     })
 
-    return { output, durationMs: Date.now() - start, reviewedByAgent: false }
+    return {
+      output,
+      durationMs: Date.now() - start,
+      reviewedByAgent: false,
+      parseRetry:
+        failure.reasonCode === 'parse_error' ? Math.max(0, (failure.attempts ?? 1) - 1) : 0,
+    }
   }
 }
 
@@ -764,6 +777,9 @@ export class ReviewConsumer {
     try {
       const result = await processEnvelope(envelope, this.config, this.logger, this.agents)
       durationMs = result.durationMs
+      if (result.parseRetry > 0 || result.output.agent.reason_code === 'parse_error') {
+        record.parse_retry = result.parseRetry
+      }
 
       // 直接 publish { orchestrator, agent } —— output.json 格式，没有外层
       const outputJson = JSON.stringify(result.output)

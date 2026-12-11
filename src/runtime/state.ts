@@ -34,6 +34,8 @@ export interface ReviewRecord {
   scores?: import('../types.js').ReviewScores
   /** 评审过程元信息（agent_used / degraded / error_class 等）。 */
   review_meta?: ReviewMeta
+  /** 解析修复重试次数（仅 parse_error 或真实重试时存在；内部观测，不进出站契约）。 */
+  parse_retry?: number
   error?: string
   received_at: number
   finished_at?: number
