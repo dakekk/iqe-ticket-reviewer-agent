@@ -183,7 +183,7 @@ dsh --profile <profile> --no-open
 | `QUEUE_*` | 见 MQ 拓扑 | exchange / routing key / queue 覆盖 |
 | `LLM_BACKEND` | `dsh` | `dsh` 或 `openai`；standalone 必须为 `openai` |
 | `LLM_BASE_URL` / `LLM_MODEL` / `LLM_API_KEY` | 空 | OpenAI 兼容端点配置 |
-| `LLM_TIMEOUT_MS` | `900000` | LLM 调用硬超时，应小于 envelope 的 `ttl_ms` |
+| `LLM_TIMEOUT_MS` | `900000` | LLM 调用总预算（含瞬时错误重试），应小于 envelope 的 `ttl_ms` |
 | `AGENT_MAX_CONCURRENCY` | `3` | 消费者并发（prefetch），clamp 1~64 |
 | `AGENT_PAGE_SIZE` | `15` | 状态面板分页大小，clamp 1~100 |
 | `AGENT_HTTP_PORT` | `8787` | standalone HTTP 端口 |

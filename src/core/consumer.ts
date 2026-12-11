@@ -102,7 +102,6 @@ export interface AgentConfig {
   stage: string
   stepId: string
   producedBy: string
-  ttlMs: number
   maxConcurrency: number
   pageSize: number
   assertTopology: boolean
@@ -147,7 +146,6 @@ export const DEFAULT_CONFIG: ReviewerConfig = {
     stage: 'reviewer',
     stepId: 't1',
     producedBy: 'reviewer',
-    ttlMs: 600000,
     maxConcurrency: 3,
     pageSize: 15,
     assertTopology: false,
@@ -177,6 +175,8 @@ export const DEFAULT_CONFIG: ReviewerConfig = {
 
 const INITIAL_RETRY_MS = 1000
 const MAX_RETRY_MS = 30000
+/** 未预期异常首次重投前的延迟，避免坏消息零延迟热循环。 */
+const REQUEUE_DELAY_MS = 1000
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -184,6 +184,13 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 function errorText(err: unknown): string {
   return err instanceof Error ? (err.stack ?? err.message) : String(err)
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms)
+    timer.unref?.()
+  })
 }
 
 function pickString(value: unknown, fallback: string): string {
@@ -260,7 +267,6 @@ export function resolveConfig(raw: unknown): ReviewerConfig {
       stage: pickString(agentRaw.stage, DEFAULT_CONFIG.agent.stage),
       stepId: pickString(agentRaw.stepId, DEFAULT_CONFIG.agent.stepId),
       producedBy: pickString(agentRaw.producedBy, DEFAULT_CONFIG.agent.producedBy),
-      ttlMs: pickNumber(agentRaw.ttlMs, DEFAULT_CONFIG.agent.ttlMs),
       maxConcurrency: clampConcurrency(
         pickNumber(agentRaw.maxConcurrency ?? agentRaw.prefetchCount, DEFAULT_CONFIG.agent.maxConcurrency),
       ),
@@ -834,9 +840,28 @@ export class ReviewConsumer {
         result.reviewedByAgent,
       )
     } catch (err) {
-      this.logger.error('ticket-review: unexpected error, nack + requeue: %s', errorText(err))
       this.state.fail(record, errorText(err))
-      channel.nack(msg, false, true)
+      // 首次失败延迟重投一次；重投后仍失败 → 进 DLQ，避免坏消息零延迟热循环。
+      if (msg.fields.redelivered) {
+        this.logger.error('ticket-review: error on redelivery, reject to DLQ: %s', errorText(err))
+        try {
+          channel.nack(msg, false, false)
+        } catch (nackErr) {
+          this.logger.error('ticket-review: nack(DLQ) failed: %s', errorText(nackErr))
+        }
+      } else {
+        this.logger.error(
+          'ticket-review: unexpected error, requeue after %dms: %s',
+          REQUEUE_DELAY_MS,
+          errorText(err),
+        )
+        await sleep(REQUEUE_DELAY_MS)
+        try {
+          channel.nack(msg, false, true)
+        } catch (nackErr) {
+          this.logger.error('ticket-review: nack(requeue) failed: %s', errorText(nackErr))
+        }
+      }
     }
   }
 }

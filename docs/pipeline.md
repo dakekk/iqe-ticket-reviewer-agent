@@ -11,7 +11,7 @@ flowchart TD
     E -- "否（默认）" --> F0[LLM 按 refs 元数据<br/>结构性判定]
     E -- 是 --> E2[并发拉取 URI 内容<br/>注入 data_bundle.evidence_contents<br/>单条失败降级不阻塞]
     E2 --> F0
-    F0 --> G{LLM 三维度 × 平台评审<br/>rubric v2.5 · 最长 900 秒<br/>解析失败重试 1 次}
+    F0 --> G{LLM 三维度 × 平台评审<br/>rubric v2.5 · 总预算 900 秒<br/>瞬时错误重试 2 次 · 解析重试 1 次}
     G -- approve --> I[approve<br/>三维度全部成立]
     G -- needs_info --> J[needs_info<br/>证据不足 / 字段缺失 / 质量不达标]
     G -- reject --> K[reject<br/>矛盾 / 不同域]
@@ -54,7 +54,7 @@ flowchart TD
                                                    按 refs 元数据    并发拉取 URI 内容
                                                    结构性判定        注入 prompt（失败降级）
                                                          \          /
-                                                    LLM 三维度×平台评审 (rubric v2.5, ≤900s, 解析失败重试1次)
+                                                    LLM 三维度×平台评审 (rubric v2.5, 总预算≤900s, 瞬时错误重试2次, 解析重试1次)
                                                      /      |       \        \
                                                  approve  needs_info reject  失败/超时/解析失败
                                                    |        |        |         |
@@ -86,9 +86,9 @@ Reviewer 只接受纯 `{orchestrator, agent}` 对象（无外层信封）。`han
 
 `validateContract` 只校验 `input` 与 `input.agent` 是对象。`drafts` / `root_cause` / `evidence_refs` / `case_id` 等字段缺失一律放行，交给 LLM 判 `needs_info`。字段级缺失不再触发 `contract_error`；`contract_error` 还来自回填声明值漂移的自动纠正。
 
-### LLM 超时
+### LLM 超时与重试
 
-默认 `review.timeoutMs = 900000ms`（15 分钟），与 orchestrator envelope `ttl_ms: 900000` 对齐；`LLM_TIMEOUT_MS` / `REVIEW_TIMEOUT_MS` 或 YAML 可覆盖。
+默认 `review.timeoutMs = 900000ms`（15 分钟），与 orchestrator envelope `ttl_ms: 900000` 对齐；`LLM_TIMEOUT_MS` / `REVIEW_TIMEOUT_MS` 或 YAML 可覆盖。该值是**所有尝试共享的总预算**：429 / 5xx / 网络错误最多重试 2 次（退避 1s、2s），4xx、超时与解析错误不重试；解析失败额外修复重试 1 次。
 
 ### 评审核心（rubric v2.5）
 

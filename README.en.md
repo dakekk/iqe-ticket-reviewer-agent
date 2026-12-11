@@ -185,7 +185,7 @@ Three sources, priority: **environment variables > YAML (`TICKET_REVIEW_CONFIG`)
 | `QUEUE_*` | see MQ topology | exchange / routing key / queue overrides |
 | `LLM_BACKEND` | `dsh` | `dsh` or `openai`; standalone requires `openai` |
 | `LLM_BASE_URL` / `LLM_MODEL` / `LLM_API_KEY` | empty | OpenAI-compatible endpoint configuration |
-| `LLM_TIMEOUT_MS` | `900000` | hard timeout for an LLM call; should be less than the envelope `ttl_ms` |
+| `LLM_TIMEOUT_MS` | `900000` | total budget for LLM review (including transient-error retries); should be less than the envelope `ttl_ms` |
 | `AGENT_MAX_CONCURRENCY` | `3` | consumer concurrency (prefetch), clamped to 1–64 |
 | `AGENT_PAGE_SIZE` | `15` | dashboard page size, clamped to 1–100 |
 | `AGENT_HTTP_PORT` | `8787` | standalone HTTP port |

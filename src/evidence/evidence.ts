@@ -49,11 +49,20 @@ function refUri(ref: EvidenceRef): string | null {
   return uri.length > 0 ? uri : null
 }
 
+/** 超长证据保留头部 60% + 尾部 40%：编译失败堆栈通常在日志尾部。 */
+const TRUNCATE_HEAD_RATIO = 0.6
+
 function truncate(text: string, maxChars: number): { content: string; content_chars: number } {
   const total = text.length
   if (total <= maxChars) return { content: text, content_chars: total }
+  if (maxChars <= 0) return { content: '', content_chars: total }
+
+  const headLen = Math.max(0, Math.floor(maxChars * TRUNCATE_HEAD_RATIO))
+  const tailLen = Math.max(0, maxChars - headLen)
+  const omitted = Math.max(0, total - headLen - tailLen)
+  const marker = `\n…（中间省略 ${omitted} 字符，原文共 ${total} 字符）…\n`
   return {
-    content: `${text.slice(0, maxChars)}\n…（截断，共 ${total} 字符）`,
+    content: text.slice(0, headLen) + marker + text.slice(total - tailLen),
     content_chars: total,
   }
 }

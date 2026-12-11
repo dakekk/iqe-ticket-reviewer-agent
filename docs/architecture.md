@@ -79,7 +79,7 @@ q.orch.reviewer.gate3
 
 - JSON 解析失败 / 消息体不是对象 / 缺 `.agent` → `nack(msg, false, false)` 进 `ci.dlx`，**不产 result**。
 - 通过后统一塞成内部 `CommandEnvelope`（`payload.input = body`），`msg_id` 取 `orchestrator.task_id`，缺失回退 `orchestrator.msg_id`。
-- 处理中未知异常 → `nack(msg, false, true)` 原地 requeue，**不产 result**。
+- 处理中未知异常 → 首次延迟 1s 后 `nack(msg, false, true)` 重投一次；重投（`redelivered=true`）仍失败 → `nack(msg, false, false)` 进 `ci.dlx`，**不产 result**。避免坏消息零延迟热循环。
 
 > 当前实现**只接受** `{orchestrator, agent}` 这一种形状，不解析外层 `payload.input` 信封。
 
@@ -257,8 +257,9 @@ q.orch.reviewer.gate3
 - **LlmClient 抽象**，两种实现：
   - `DshAgentsClient`：`agents.create()` → `followup` + `whenIdle` + `snapshotEvents`，取最后一条 `assistant/message` 文本。
   - `OpenAiCompatClient`：`POST {baseUrl}/chat/completions`，`{model, messages:[user]}`。
-- 超时（`review.timeoutMs`，默认 900000ms）抛 `ReviewTimeoutError`。
-- **解析重试 1 次**：仅当模型无输出或抠不出 JSON 对象时重试；仍失败 → `ParseError`。
+- 超时（`review.timeoutMs`，默认 900000ms）是**所有尝试共享的总预算**：每次 `ask` 只拿剩余时间，耗尽抛 `ReviewTimeoutError`。
+- **瞬时错误重试 2 次**：仅 429 / 5xx / 网络错误（`isRetryableReviewError`），退避 1s、2s；4xx（如上下文超长 400）、超时、解析错误不重试，直接失败。
+- **解析重试 1 次**：仅当模型无输出或抠不出 JSON 对象时重试，实际重试次数记入结果；仍失败 → `ParseError`。
 - **失败归类**（`classifyReviewFailure`）：区分运维故障与模型输出问题，并写入 `output.agent.review_meta`：
 
   | 异常 | reason_code | error_class |
@@ -344,7 +345,7 @@ agent:
 
 - 对全部 refs 用 `Promise.all` 并发拉取（返回顺序与 refs 一致），仅支持 http/https。
 - 永不抛异常——单条失败降级，不影响整条消息评审。
-- 拉到：内容截断到 maxChars，附"（截断，共 N 字符）"标注，`content_chars` 记原始长度。
+- 拉到：内容超过 maxChars 时保留**头部 60% + 尾部 40%**，中间插入「中间省略 N 字符，原文共 M 字符」标注（编译失败堆栈通常在日志尾部）；`content_chars` 记原始长度。
 - 拉不到：`status=inaccessible` + reason，LLM 视作证据不存在。
 
 `EvidenceContent.status / reason`：
@@ -372,7 +373,6 @@ queue:   { exchange: ci.cmd, resultExchange: ci.result,
            resultRoutingKey: ci.result.reviewer.gate3, resultQueue: q.orch.reviewer.gate3, dlx: ci.dlx }
 agent:
   stage: reviewer / stepId: t1 / producedBy: reviewer
-  ttlMs: 600000
   maxConcurrency: 3        # prefetch，clamp 1-64
   pageSize: 15             # 状态面板分页，clamp 1-100
   assertTopology: false    # true 时启动即声明 exchange/queue

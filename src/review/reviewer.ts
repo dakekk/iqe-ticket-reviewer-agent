@@ -241,6 +241,59 @@ export interface ReviewFailure {
 const NETWORK_ERROR_HINTS =
   /fetch failed|ECONNREFUSED|ENOTFOUND|ECONNRESET|ETIMEDOUT|EAI_AGAIN|EHOSTUNREACH|socket hang up/i
 
+/** 额外重试次数（首次调用 + 2 次重试）。只对瞬时错误生效。 */
+const LLM_RETRY_MAX_ATTEMPTS = 2
+/** 退避基数：1s、2s。 */
+const LLM_RETRY_BASE_DELAY_MS = 1000
+
+/** 429 / 5xx 与网络错误可重试；4xx、超时、解析错误不重试。 */
+export function isRetryableReviewError(err: unknown): boolean {
+  if (err instanceof ReviewTimeoutError || err instanceof ParseError) return false
+  const message = err instanceof Error ? err.message : String(err)
+  if (/^openai-compat http/i.test(message)) {
+    return /^openai-compat http (429|5\d\d)\b/i.test(message)
+  }
+  return NETWORK_ERROR_HINTS.test(message)
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms)
+    timer.unref?.()
+  })
+}
+
+/**
+ * 在总预算 deadline 内调用 ask；瞬时错误按 1s/2s 退避重试。
+ * 预算耗尽抛 ReviewTimeoutError，保证总耗时不超过 config.timeoutMs。
+ */
+async function askWithRetry(
+  session: LlmSession,
+  prompt: string,
+  deadline: number,
+  logger: Logger,
+): Promise<string> {
+  for (let attempt = 0; ; attempt += 1) {
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) throw new ReviewTimeoutError()
+    try {
+      return await session.ask(prompt, remaining)
+    } catch (err) {
+      if (!isRetryableReviewError(err) || attempt >= LLM_RETRY_MAX_ATTEMPTS) throw err
+      const delay = LLM_RETRY_BASE_DELAY_MS * 2 ** attempt
+      if (deadline - Date.now() <= delay) throw err
+      logger.warn(
+        'ticket-review: llm transient error (retry %d/%d in %dms): %s',
+        attempt + 1,
+        LLM_RETRY_MAX_ATTEMPTS,
+        delay,
+        err instanceof Error ? err.message : String(err),
+      )
+      await sleep(delay)
+    }
+  }
+}
+
 export function classifyReviewFailure(err: unknown): ReviewFailure {
   const message = err instanceof Error ? (err.message || err.name) : String(err)
   if (err instanceof ReviewTimeoutError) {
@@ -599,7 +652,9 @@ export interface RunReviewResult {
 
 /**
  * LLM 调用（经 LlmClient 抽象）+ 解析 + 校验流程。
- * 解析失败带错误信息修复重试 1 次，仍失败 → 抛 ParseError（上层降级 parse_error）。
+ * 瞬时错误（429/5xx/网络）按退避重试；解析失败修复重试 1 次。
+ * 仍失败 → 抛 ParseError / 原始错误（上层降级 parse_error / llm_unavailable）。
+ * 所有尝试共享 config.timeoutMs 总预算。
  */
 export async function runTicketReview(options: RunReviewOptions): Promise<RunReviewResult> {
   const { llm, prompt, config, logger } = options
@@ -611,6 +666,7 @@ export async function runTicketReview(options: RunReviewOptions): Promise<RunRev
 
   const fullPrompt = extractPromptText(prompt)
   const start = Date.now()
+  const deadline = start + config.timeoutMs
 
   const sessionId = `ticket-review-${randomUUID()}`
   let session: LlmSession | undefined
@@ -630,18 +686,21 @@ export async function runTicketReview(options: RunReviewOptions): Promise<RunRev
       prompt.platforms.join('+'),
     )
 
-    const parseRetry = 1
+    const maxParseRetries = 1
+    let parseRetries = 0
     let lastParseError: string | undefined
     let lastText: string = ''
     let lastObj: Record<string, unknown> | undefined
 
-    for (let attempt = 0; attempt <= parseRetry; attempt += 1) {
-      const text = await session.ask(fullPrompt, config.timeoutMs)
+    for (let attempt = 0; attempt <= maxParseRetries; attempt += 1) {
+      const text = await askWithRetry(session, fullPrompt, deadline, logger)
       lastText = text
+      const canRetry = attempt < maxParseRetries
       if (!text) {
         // 模型没有输出 → 修复重试
         lastParseError = 'llm produced no assistant output'
         logger.error('ticket-review: llm produced no output (attempt %d)', attempt + 1)
+        if (canRetry) parseRetries += 1
         continue
       }
 
@@ -649,6 +708,7 @@ export async function runTicketReview(options: RunReviewOptions): Promise<RunRev
       if (!obj) {
         lastParseError = 'failed to extract JSON object from llm output'
         logger.warn('ticket-review: %s (attempt %d)', lastParseError, attempt + 1)
+        if (canRetry) parseRetries += 1
         continue
       }
 
@@ -674,11 +734,12 @@ export async function runTicketReview(options: RunReviewOptions): Promise<RunRev
 
     const latencyMs = Date.now() - start
     logger.info(
-      'ticket-review: verdict=%s platforms=%s latencyMs=%d degraded=%d',
+      'ticket-review: verdict=%s platforms=%s latencyMs=%d degraded=%d parseRetry=%d',
       validated.review.verdict,
       prompt.platforms.join('+'),
       latencyMs,
       validated.degraded ? 1 : 0,
+      parseRetries,
     )
 
     return {
@@ -686,7 +747,7 @@ export async function runTicketReview(options: RunReviewOptions): Promise<RunRev
       agentText: lastText,
       agentUsed: true,
       degraded: validated.degraded,
-      parseRetry: 0,
+      parseRetry: parseRetries,
       latencyMs,
     }
   } catch (err) {
